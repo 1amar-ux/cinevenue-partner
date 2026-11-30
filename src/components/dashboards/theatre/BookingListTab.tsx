@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { useApp } from '../../../context/AppContext';
-import { Ticket, Search, Filter, CheckCircle2, XCircle, Clock, QrCode } from 'lucide-react';
+import { Search } from 'lucide-react';
 
 export const BookingListTab: React.FC = () => {
-  const { bookings, cancelBooking, locations, activeLocationId } = useApp();
+  const { bookings, cancelBooking } = useApp();
 
   const [filterType, setFilterType] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -17,10 +17,10 @@ export const BookingListTab: React.FC = () => {
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       return (
-        b.ticketCode.toLowerCase().includes(q) ||
-        b.customerName.toLowerCase().includes(q) ||
-        b.customerPhone.toLowerCase().includes(q) ||
-        b.movieTitle.toLowerCase().includes(q)
+        (b.ticketCode || '').toLowerCase().includes(q) ||
+        (b.customerName || '').toLowerCase().includes(q) ||
+        (b.customerPhone || '').toLowerCase().includes(q) ||
+        (b.movieTitle || '').toLowerCase().includes(q)
       );
     }
     return true;

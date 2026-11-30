@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import {
   PartnerBusiness,
   TheatreLocation,
@@ -37,6 +37,7 @@ import {
   INITIAL_SUPPORT_TICKETS,
   INITIAL_PROMOTIONS
 } from '../data/partnerExtensionsMockData';
+import { api } from '../services/api';
 
 export type ViewMode =
   | 'RESPONSIVE'
@@ -68,7 +69,7 @@ interface AppContextType {
   setUserSession: (session: AppUserSession) => void;
   viewMode: ViewMode;
   setViewMode: (mode: ViewMode) => void;
-  
+
   // Active partner context
   partners: PartnerBusiness[];
   currentPartner: PartnerBusiness | null;
@@ -92,6 +93,8 @@ interface AppContextType {
 
   // Auth & Navigation Actions
   login: (identifier: string, password: string) => Promise<{ success: boolean; message: string; role?: string; status?: ApprovalStatus; partner?: PartnerBusiness }>;
+  requestPasswordReset: (identifier: string) => Promise<{ success: boolean; message: string; otp?: string; resetToken?: string }>;
+  resetPassword: (identifier: string, otp: string, newPassword: string, resetToken?: string) => Promise<{ success: boolean; message: string }>;
   loginPartner: (identifier: string, password?: string) => Promise<{ success: boolean; message: string; partner?: PartnerBusiness; status?: ApprovalStatus }>;
   loginAdmin: (credentials: { username: string; password?: string; passcode?: string }) => Promise<{ success: boolean; message: string }>;
   logout: () => void;
@@ -111,7 +114,7 @@ interface AppContextType {
   acceptEmployeeInvitation: (employeeId: string) => void;
 
   // Booking & POS & Seats
-  createPOSBooking: (showId: string, seats: string[], categoryName: string, amount: number, customerName: string, customerPhone: string, paymentMethod: 'POS_CASH' | 'POS_UPI' | 'POS_CARD') => Booking;
+  createPOSBooking: (showId: string, seats: string[], categoryName: string, amount: number, customerName: string, customerPhone: string, paymentMethod: 'POS_CASH' | 'POS_UPI' | 'POS_CARD') => Promise<Booking>;
   cancelBooking: (bookingId: string) => void;
   scanAndCheckInTicket: (ticketCode: string) => { success: boolean; message: string; booking?: Booking };
 
@@ -142,6 +145,11 @@ interface AppContextType {
   promotions: PromotionCampaign[];
   createPromotion: (promoData: Omit<PromotionCampaign, 'id' | 'currentRedemptions' | 'revenueGenerated' | 'status' | 'createdAt'>) => void;
   updatePromotionStatus: (id: string, status: PromotionStatus) => void;
+
+  // Brand Intro Lifecycle
+  showBrandIntro: boolean;
+  setShowBrandIntro: (show: boolean) => void;
+  triggerBrandIntro: () => void;
 }
 
 const STORAGE_PREFIX = 'cinevenue_partner_v1_';
@@ -241,6 +249,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activeLocationId, setActiveLocationId] = useState<string | null>(() => {
     return currentPartner?.activeLocationId || 'LOC-PUNE-01';
   });
+
+  // Brand Intro Lifecycle state (plays on fresh launch, suppressible via query or skip)
+  const [showBrandIntro, setShowBrandIntro] = useState<boolean>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('skipIntro') === 'true' || params.get('e2e') === 'true') {
+        return false;
+      }
+    } catch {
+      // fallback
+    }
+    return true;
+  });
+
+  const triggerBrandIntro = useCallback(() => {
+    setShowBrandIntro(true);
+  }, []);
 
   // Sync session state to local storage
   useEffect(() => {
@@ -611,109 +636,77 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       // If backend explicitly rejected due to incorrect password or credentials
       if (!res.ok || data.success === false) {
-        if (data.message && (data.message.toLowerCase().includes('password') || data.message.toLowerCase().includes('credentials'))) {
-          return { success: false, message: data.message };
-        }
-      }
-    } catch (err) {
-      console.warn('Backend login request fallback to local checks:', err);
-    }
-
-    // 2. Local Fallback (for offline or local simulated accounts)
-    const lowerId = cleanId.toLowerCase();
-    const cleanDigits = cleanId.replace(/\D/g, '');
-    const last10 = cleanDigits.length >= 10 ? cleanDigits.slice(-10) : '';
-
-    // Check if Administrator credentials match
-    const isAdminId =
-      lowerId === 'superadmin@cinevenue.com' ||
-      lowerId === 'admin' ||
-      lowerId === 'superadmin' ||
-      lowerId === 'amarnathgattem@gmail.com' ||
-      cleanDigits === '9876543210' ||
-      cleanDigits === '1800200999';
-    const isAdminPass =
-      cleanPass === 'Amarnath123' ||
-      cleanPass === 'SuperAdmin@2026' ||
-      cleanPass === 'asdfghjkl' ||
-      cleanPass === '8888';
-
-    if (isAdminId && isAdminPass) {
-      setUserSession({
-        type: 'ADMIN',
-        partnerId: 'ADMIN-PORTAL',
-        name: 'CineVenue Super Admin',
-        mobile: '+91 1800 200 999',
-        role: 'ADMIN',
-        permissions: [
-          'QR_SCANNING', 'TICKET_VERIFICATION', 'POS_BOOKING', 'SHOW_TIMINGS',
-          'VIEW_SCREENS', 'CUSTOMER_ASSIST', 'REVENUE_VIEW', 'EMPLOYEE_ADMIN',
-          'BANK_SETTINGS', 'BUSINESS_SETTINGS'
-        ],
-        adminToken: 'admin_session_' + Date.now()
-      });
-      setActiveAdminTab('AUTHPANEL');
-      addAuditLog('ADMIN_AUTHENTICATED', 'Super Admin verified credentials and unlocked Founder Control Hub.');
-      return { success: true, message: 'Super Admin authentication verified.', role: 'ADMIN', status: 'APPROVED' };
-    }
-
-    // Check local partners store
-    const localMatch = partners.find(p => {
-      const pEmail = p.email?.toLowerCase().trim();
-      const pMobileDigits = (p.mobile || '').replace(/\D/g, '');
-      if (pEmail && pEmail === lowerId) return true;
-      if (last10 && pMobileDigits && pMobileDigits.endsWith(last10)) return true;
-      if (p.id.toLowerCase() === lowerId) return true;
-      return false;
-    });
-
-    if (localMatch) {
-      if (localMatch.status === 'APPROVED') {
-        setUserSession({
-          type: 'OWNER',
-          partnerId: localMatch.id,
-          name: localMatch.ownerName,
-          mobile: localMatch.mobile,
-          role: 'OWNER',
-          permissions: [
-            'QR_SCANNING', 'TICKET_VERIFICATION', 'POS_BOOKING', 'SHOW_TIMINGS',
-            'VIEW_SCREENS', 'CUSTOMER_ASSIST', 'REVENUE_VIEW', 'EMPLOYEE_ADMIN',
-            'BANK_SETTINGS', 'BUSINESS_SETTINGS'
-          ]
-        });
-        setActiveLocationId(localMatch.activeLocationId || 'LOC-PUNE-01');
-        return { success: true, message: 'Login successful.', role: localMatch.category, status: 'APPROVED', partner: localMatch };
-      } else {
-        setUserSession({
-          type: 'STATUS_CHECK',
-          partnerId: localMatch.id,
-          name: localMatch.ownerName,
-          mobile: localMatch.mobile,
-          role: 'OWNER',
-          permissions: []
-        });
         return {
           success: false,
-          message: `Application status: ${localMatch.status}`,
-          role: localMatch.category,
-          status: localMatch.status,
-          partner: localMatch
+          message: data.message || 'Invalid credentials. Please verify your registered email/mobile and password.'
         };
       }
-    }
 
-    return {
-      success: false,
-      message: 'No registered account found with these credentials. Please check your mobile/email or register.'
-    };
+      return {
+        success: false,
+        message: data.message || 'No registered account found with these credentials. Please check your details or register.'
+      };
+    } catch (err: any) {
+      console.error('Authentication gateway error:', err);
+      return {
+        success: false,
+        message: 'Unable to connect to CineVenue Authentication Gateway. Please ensure backend server is running and try again.'
+      };
+    }
+  };
+
+  const requestPasswordReset = async (identifier: string): Promise<{ success: boolean; message: string; otp?: string; resetToken?: string }> => {
+    try {
+      const res = await fetch('/api/partners/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: identifier.trim() })
+      });
+      const data = await res.json();
+      return data;
+    } catch (err: any) {
+      return {
+        success: false,
+        message: err.message || 'Unable to connect to recovery service. Please check network and try again.'
+      };
+    }
+  };
+
+  const resetPassword = async (identifier: string, otp: string, newPassword: string, resetToken?: string): Promise<{ success: boolean; message: string }> => {
+    try {
+      const res = await fetch('/api/partners/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: identifier.trim(),
+          otp: otp.trim(),
+          newPassword: newPassword.trim(),
+          resetToken
+        })
+      });
+      const data = await res.json();
+      return data;
+    } catch (err: any) {
+      return {
+        success: false,
+        message: err.message || 'Unable to reset password. Please check network and try again.'
+      };
+    }
   };
 
   const loginPartner = async (identifier: string, password?: string) => {
-    return login(identifier, password || 'Partner@123');
+    if (!password) {
+      return { success: false, message: 'Password is required to sign in.' };
+    }
+    return login(identifier, password);
   };
 
   const loginAdmin = async (credentials: { username: string; password?: string; passcode?: string }) => {
-    return login(credentials.username, credentials.password || credentials.passcode || '8888');
+    const pass = credentials.password || credentials.passcode;
+    if (!pass) {
+      return { success: false, message: 'Password is required for administrator sign in.' };
+    }
+    return login(credentials.username, pass);
   };
 
   const logout = () => {
@@ -927,7 +920,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  const createPOSBooking = (
+  const createPOSBooking = async (
     showId: string,
     seats: string[],
     categoryName: string,
@@ -935,31 +928,83 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     customerName: string,
     customerPhone: string,
     paymentMethod: 'POS_CASH' | 'POS_UPI' | 'POS_CARD'
-  ): Booking => {
+  ): Promise<Booking> => {
     const targetShow = shows.find(s => s.id === showId);
-    const location = locations.find(l => l.id === targetShow?.locationId);
+    if (!targetShow) {
+      throw new Error("Invalid show selection. Show does not exist in roster.");
+    }
+    if (!seats || seats.length === 0) {
+      throw new Error("No seats selected. Please select at least one seat.");
+    }
 
-    const ticketCode = `CNV-POS-${Math.floor(1000 + Math.random() * 9000)}`;
+    const location = locations.find(l => l.id === targetShow?.locationId);
+    const theatreName = location?.name || 'CineVenue Theatre';
+    const theatreId = targetShow.locationId || 'th_1';
+
+    // 1. Lock seats via central CineVenue lock API to prevent conflicts
+    try {
+      await api.post('/bookings/lock-seats', {
+        showId,
+        seatIds: seats,
+        userId: 'pos_cashier_box_office'
+      });
+    } catch (err: any) {
+      console.warn("Pre-lock check:", err?.message);
+    }
+
+    // 2. Transact and persist confirmed booking in central PostgreSQL
+    const res = await api.post('/bookings', {
+      showId,
+      theatreId,
+      seats,
+      seatIds: seats,
+      totalAmount: amount,
+      ticketAmount: amount,
+      movieTitle: targetShow.movieTitle,
+      theatreName,
+      userName: customerName || 'Counter Walk-in Patron',
+      mobileNumber: customerPhone || '+91 99000 00000',
+      paymentMethod,
+      categoryName
+    });
+
+    if (!res.ok || !res.data?.success) {
+      const failureReason = res.data?.message || res.data?.error || "Transaction declined by central booking server";
+      throw new Error(failureReason);
+    }
+
+    const serverData = res.data.data;
+    const authoritativeBooking = serverData.booking || {};
+    const bookingNumber = serverData.bookingNumber || authoritativeBooking.bookingNumber || `CNV-POS-${Math.floor(1000 + Math.random() * 9000)}`;
+    const qrToken = serverData.qrToken || authoritativeBooking.qrToken || `QR_${bookingNumber}`;
 
     const newBooking: Booking = {
-      id: `BKG-${Date.now().toString().slice(-5)}`,
-      ticketCode,
+      id: authoritativeBooking.id || `BKG-${Date.now().toString().slice(-5)}`,
+      ticketCode: bookingNumber,
+      qrToken,
+      qrCodeData: qrToken,
       showId,
-      movieTitle: targetShow?.movieTitle || 'Movie Show',
-      screenName: targetShow?.screenName || 'Screen 1',
-      locationName: location?.name || 'CineVenue Theatre',
-      showDate: targetShow?.date || new Date().toISOString().split('T')[0],
-      showTime: targetShow?.time || '18:00',
+      movieTitle: targetShow.movieTitle,
+      screenName: targetShow.screenName || 'Screen 1',
+      locationName: theatreName,
+      theatreName,
+      showDate: targetShow.date || new Date().toISOString().split('T')[0],
+      showTime: targetShow.time || '18:00',
+      timeSlot: targetShow.time || '18:00',
       seats,
       categoryName,
       totalAmount: amount,
-      customerName,
-      customerPhone,
+      totalPrice: amount,
+      customerName: customerName || 'Counter Walk-in Patron',
+      userName: customerName || 'Counter Walk-in Patron',
+      customerPhone: customerPhone || '+91 99000 00000',
+      mobileNumber: customerPhone || '+91 99000 00000',
       paymentMethod,
       status: 'CONFIRMED',
       bookedAt: new Date().toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })
     };
 
+    // Update state only after backend confirmation
     setBookings(prev => [newBooking, ...prev]);
 
     // Update show available seats
@@ -975,20 +1020,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       })
     );
 
-    addAuditLog('POS_TICKET_GENERATED', `Counter Ticket generated #${ticketCode} for ${customerName} (${seats.join(', ')}) - Total ₹${amount}`);
+    addAuditLog('POS_TRANSACTION_SUCCESS', `Authoritative Counter Ticket #${bookingNumber} generated for ${customerName} (${seats.join(', ')}) - Total ₹${amount}`);
     return newBooking;
   };
 
-  const cancelBooking = (bookingId: string) => {
+  const cancelBooking = async (bookingId: string) => {
+    try {
+      const token = userSession.adminToken || userSession.partnerToken || localStorage.getItem('cine_access_token');
+      const res = await fetch(`/api/bookings/${bookingId}/cancel`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ reason: 'Operator requested cancellation from Partner Portal' })
+      });
+      const data = await res.json();
+      if (!res.ok || data.success === false) {
+        console.error('Cancellation failed on backend:', data.message);
+      }
+    } catch (err) {
+      console.error('Error contacting cancellation gateway:', err);
+    }
+
     setBookings(prev =>
-      prev.map(b => (b.id === bookingId ? { ...b, status: 'CANCELLED' } : b))
+      prev.map(b => (b.id === bookingId || b.ticketCode === bookingId ? { ...b, status: 'CANCELLED' } : b))
     );
     addAuditLog('BOOKING_CANCELLED', `Cancelled booking ticket ID ${bookingId}.`);
   };
 
   const scanAndCheckInTicket = (ticketCode: string) => {
     const cleanCode = ticketCode.trim().toUpperCase();
-    const booking = bookings.find(b => b.ticketCode.toUpperCase() === cleanCode);
+    const booking = bookings.find(b => (b.ticketCode || b.id || '').toUpperCase() === cleanCode);
 
     if (!booking) {
       return { success: false, message: `Invalid Ticket Code: '${cleanCode}'. Ticket not found in CineVenue database.` };
@@ -1220,7 +1283,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateTicketStatus,
         promotions,
         createPromotion,
-        updatePromotionStatus
+        updatePromotionStatus,
+        showBrandIntro,
+        setShowBrandIntro,
+        triggerBrandIntro,
+        requestPasswordReset,
+        resetPassword
       }}
     >
       {children}

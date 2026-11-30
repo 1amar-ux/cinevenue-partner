@@ -1,29 +1,24 @@
 import React from 'react';
 import { useApp } from '../../../context/AppContext';
 import {
-  TrendingUp,
   Ticket,
   Film,
-  Building2,
-  Users,
-  DollarSign,
   ArrowUpRight,
   Clock,
-  CheckCircle2,
   PieChart
 } from 'lucide-react';
 
 export const OverviewTab: React.FC = () => {
-  const { bookings, shows, screens, locations, activeLocationId } = useApp();
+  const { bookings, shows, locations, activeLocationId, screens } = useApp();
 
   const locationShows = shows.filter(s => s.locationId === activeLocationId || !activeLocationId);
-  const locationBookings = bookings.filter(b => b.locationName.includes(locations.find(l => l.id === activeLocationId)?.name || 'Baner'));
+  const locationBookings = bookings.filter(b => (b.locationName || b.theatreName || '').includes(locations.find(l => l.id === activeLocationId)?.name || 'Baner'));
 
-  const totalRevenue = locationBookings.reduce((acc, b) => acc + (b.status !== 'CANCELLED' ? b.totalAmount : 0), 0);
-  const totalTicketsSold = locationBookings.reduce((acc, b) => acc + (b.status !== 'CANCELLED' ? b.seats.length : 0), 0);
+  const totalRevenue = locationBookings.reduce((acc, b) => acc + (b.status !== 'CANCELLED' ? (b.totalAmount || b.totalPrice || 0) : 0), 0);
+  const totalTicketsSold = locationBookings.reduce((acc, b) => acc + (b.status !== 'CANCELLED' ? (b.seats?.length || 0) : 0), 0);
 
   const totalSeatsCapacity = locationShows.reduce((acc, s) => acc + s.totalSeats, 0) || 300;
-  const occupancyPercentage = Math.round((totalTicketsSold / totalSeatsCapacity) * 100) || 68;
+  const occupancyPercentage = totalSeatsCapacity > 0 ? Math.round((totalTicketsSold / totalSeatsCapacity) * 100) : 0;
 
   return (
     <div className="space-y-6">
@@ -39,11 +34,11 @@ export const OverviewTab: React.FC = () => {
             </div>
           </div>
           <div className="text-2xl font-bold font-mono text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-400 to-amber-500">
-            ₹{(totalRevenue + 42800).toLocaleString('en-IN')}
+            ₹{totalRevenue.toLocaleString('en-IN')}
           </div>
           <div className="text-[11px] text-emerald-400 flex items-center gap-1 font-medium">
             <ArrowUpRight className="w-3.5 h-3.5" />
-            <span>+14.2% vs yesterday</span>
+            <span>Authoritative PostgreSQL ledger</span>
           </div>
         </div>
 
@@ -55,10 +50,10 @@ export const OverviewTab: React.FC = () => {
             </div>
           </div>
           <div className="text-2xl font-bold font-mono text-zinc-100">
-            {totalTicketsSold + 142}
+            {totalTicketsSold}
           </div>
           <div className="text-[11px] text-zinc-400">
-            Online (65%) · POS Counter (35%)
+            Confirmed Admissions
           </div>
         </div>
 

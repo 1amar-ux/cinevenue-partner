@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   Layers,
   Calendar,
@@ -8,17 +8,24 @@ import {
   Cpu,
   CheckCircle,
   AlertTriangle,
-  Info,
-  DollarSign,
-  Users,
-  Shield,
-  HelpCircle,
   X,
   Ticket,
   Lock,
+  Unlock,
   Ban,
   Radio,
-  ChevronRight
+  ChevronRight,
+  ChevronLeft,
+  Search,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
+  UserCheck,
+  CheckCircle2,
+  Sliders,
+  Printer
 } from "lucide-react";
 import { Theatre } from "../../../../types";
 import { theatreOperationsService } from "../../../../services/theatreOperationsService";
@@ -26,9 +33,12 @@ import { theatreOperationsService } from "../../../../services/theatreOperations
 interface SeatLayoutProps {
   theatre: Theatre;
   onUpdateTheatre?: (t: Theatre) => void;
+  onNavigateTab?: (tab: string) => void;
 }
 
-interface SeatItem {
+export type SeatShowStatus = "AVAILABLE" | "BOOKED" | "LOCKED" | "BLOCKED" | "CHECKED_IN" | "UNAVAILABLE" | "UNKNOWN";
+
+export interface SeatItem {
   id: string;
   row: string;
   number: string;
@@ -40,48 +50,120 @@ interface SeatItem {
   isWheelchair?: boolean;
   isCompanion?: boolean;
   isBlocked?: boolean;
-  status: "AVAILABLE" | "BOOKED" | "LOCKED" | "BLOCKED" | "UNAVAILABLE" | "UNKNOWN";
+  status: SeatShowStatus;
   bookingRef?: string;
+  bookingId?: string;
   bookingSource?: string;
+  isCheckedIn?: boolean;
   lastUpdated?: string;
 }
 
-interface RowItem {
+export interface RowItem {
   row: string;
   category: string;
   price: number;
   seats: SeatItem[];
 }
 
-export default function SeatLayout({ theatre }: SeatLayoutProps) {
-  // Filter States
-  const [screens, setScreens] = useState<any[]>([]);
+export interface ScreenOption {
+  id: string;
+  name: string;
+  capacity?: number;
+  screenType?: string;
+}
+
+export interface ShowOption {
+  id: string;
+  movieTitle?: string;
+  movieName?: string;
+  timeSlot?: string;
+  startTime?: string;
+  date?: string;
+  posterUrl?: string;
+  format?: string;
+  [key: string]: any;
+}
+
+export interface LayoutSummary {
+  showId?: string;
+  movieTitle?: string;
+  theatreId?: string;
+  theatreName?: string;
+  screenId?: string;
+  screenName?: string;
+  showDate?: string;
+  showTime?: string;
+  totalConfiguredSeats?: number;
+  sellableSeats?: number;
+  bookedSeats?: number;
+  checkedInSeats?: number;
+  temporarilyHeldSeats?: number;
+  blockedSeats?: number;
+  remainingAvailableSeats?: number;
+  occupancyPercentage?: number;
+  occupancyPercent?: number;
+  grossBookingAmount?: number;
+  isPosIntegrated?: boolean;
+  posProvider?: string;
+  posConnectionStatus?: string;
+  lastSyncedAt?: string | null;
+  isStale?: boolean;
+  syncWarning?: string;
+  [key: string]: any;
+}
+
+export interface PosIntegrationInfo {
+  provider: string;
+  status: string;
+  lastSync: string | null;
+}
+
+export default function SeatLayout({ theatre, onNavigateTab }: SeatLayoutProps) {
+  // 1. Selector States
+  const [screens, setScreens] = useState<ScreenOption[]>([]);
   const [selectedScreenId, setSelectedScreenId] = useState<string>("");
-  const [shows, setShows] = useState<any[]>([]);
+  const [shows, setShows] = useState<ShowOption[]>([]);
   const [selectedShowId, setSelectedShowId] = useState<string>("");
   const [selectedDate, setSelectedDate] = useState<string>(() => {
-    const d = new Date();
-    return d.toISOString().split("T")[0];
+    return new Date().toISOString().split("T")[0];
   });
 
-  // Data States
+  // 2. Data States
   const [layoutRows, setLayoutRows] = useState<RowItem[]>([]);
   const [screenType, setScreenType] = useState<string>("DOLBY_ATMOS");
-  const [summary, setSummary] = useState<any>(null);
-  const [posInfo, setPosInfo] = useState<any>({
+  const [summary, setSummary] = useState<LayoutSummary | null>(null);
+  const [bookingsList, setBookingsList] = useState<any[]>([]);
+  const [posInfo, setPosInfo] = useState<PosIntegrationInfo>({
     provider: "CineVenue Native",
     status: "STANDALONE",
     lastSync: null
   });
 
-  // UI & Inspector States
+  // 3. UI, Zoom, Pan & Fullscreen States
+  const [zoom, setZoom] = useState<number>(1.0);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isRightSidebarOpen, setIsRightSidebarOpen] = useState<boolean>(true);
+  const mapContainerRef = useRef<HTMLDivElement>(null);
+
+  // 4. Selection & Inspector States
+  const [selectedSeat, setSelectedSeat] = useState<SeatItem | null>(null);
+  const [selectedBooking, setSelectedBooking] = useState<any | null>(null);
+  const [bookingSearchQuery, setBookingSearchQuery] = useState<string>("");
+
+  // 5. Loading & Feedback States
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [syncingPos, setSyncingPos] = useState<boolean>(false);
-  const [syncMessage, setSyncMessage] = useState<{ text: string; type: "success" | "error" | "info" } | null>(null);
-  const [selectedSeatDetails, setSelectedSeatDetails] = useState<SeatItem | null>(null);
+  const [actionMessage, setActionMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date>(new Date());
 
-  // 1. Initial Load: Fetch Screens for this Theatre
+  // Show action notification helper
+  const showNotification = (text: string, type: "success" | "error" = "success") => {
+    setActionMessage({ text, type });
+    setTimeout(() => setActionMessage(null), 4000);
+  };
+
+  // 1. Load screens for this theatre
   useEffect(() => {
     let isMounted = true;
     async function loadScreens() {
@@ -114,7 +196,7 @@ export default function SeatLayout({ theatre }: SeatLayoutProps) {
     };
   }, [theatre.id]);
 
-  // 2. Load Shows when Screen or Date changes
+  // 2. Load shows when screen or date changes
   useEffect(() => {
     let isMounted = true;
     async function loadShows() {
@@ -132,7 +214,6 @@ export default function SeatLayout({ theatre }: SeatLayoutProps) {
           setSelectedShowId(showList[0].id);
         } else {
           setSelectedShowId("");
-          // Fallback to static physical screen layout if no show is scheduled
           loadPhysicalScreenLayout(selectedScreenId);
         }
       } catch (err) {
@@ -146,7 +227,7 @@ export default function SeatLayout({ theatre }: SeatLayoutProps) {
     };
   }, [theatre.id, selectedScreenId, selectedDate]);
 
-  // 3. Fallback: Load Physical Screen Layout when no show is selected
+  // 3. Fallback physical layout when no show is selected
   async function loadPhysicalScreenLayout(screenId: string) {
     try {
       setLoading(true);
@@ -166,6 +247,7 @@ export default function SeatLayout({ theatre }: SeatLayoutProps) {
           totalConfiguredSeats: layout.capacity || 0,
           sellableSeats: layout.capacity || 0,
           bookedSeats: 0,
+          checkedInSeats: 0,
           temporarilyHeldSeats: 0,
           blockedSeats: (layout.rows || []).reduce(
             (acc: number, r: any) => acc + (r.seats?.filter((s: any) => s.isBlocked)?.length || 0),
@@ -179,8 +261,9 @@ export default function SeatLayout({ theatre }: SeatLayoutProps) {
           posConnectionStatus: layout.posConnectionStatus,
           lastSyncedAt: layout.lastSync,
           isStale: false,
-          syncWarning: "No movie show scheduled for selected slot. Showing physical screen blueprint."
+          syncWarning: "No show scheduled for this slot. Displaying physical screen blueprint."
         });
+        setBookingsList([]);
       }
     } catch (err) {
       console.error("Failed to load physical layout:", err);
@@ -189,638 +272,871 @@ export default function SeatLayout({ theatre }: SeatLayoutProps) {
     }
   }
 
-  // 4. Load Show-Specific Authoritative Seat Status when Show is selected
-  useEffect(() => {
-    let isMounted = true;
-    async function loadShowStatus() {
-      if (!selectedShowId) return;
-      try {
-        setLoading(true);
-        const res = await theatreOperationsService.getShowSeatStatus(theatre.id, selectedShowId);
-        if (!isMounted) return;
+  // 4. Authoritative Show Seat Status & Bookings Fetch
+  const fetchShowData = useCallback(async (showId: string) => {
+    if (!showId) return;
+    try {
+      const [statusRes, bookings] = await Promise.all([
+        theatreOperationsService.getShowSeatStatus(theatre.id, showId),
+        theatreOperationsService.getShowBookings(theatre.id, showId)
+      ]);
 
-        if (res.data) {
-          setSummary(res.data.summary);
-          setLayoutRows(res.data.layout?.rows || []);
-          setScreenType(res.data.layout?.screenType || "DOLBY_ATMOS");
-          if (res.data.summary.posProvider) {
-            setPosInfo({
-              provider: res.data.summary.posProvider,
-              status: res.data.summary.posConnectionStatus,
-              lastSync: res.data.summary.lastSyncedAt
-            });
-          }
+      if (statusRes?.data) {
+        setSummary(statusRes.data.summary);
+        setLayoutRows(statusRes.data.layout?.rows || []);
+        setScreenType(statusRes.data.layout?.screenType || "DOLBY_ATMOS");
+        if (statusRes.data.summary.posProvider) {
+          setPosInfo({
+            provider: statusRes.data.summary.posProvider,
+            status: statusRes.data.summary.posConnectionStatus,
+            lastSync: statusRes.data.summary.lastSyncedAt
+          });
         }
-      } catch (err) {
-        console.error("Failed to load show seat status:", err);
-      } finally {
-        if (isMounted) setLoading(false);
       }
+
+      setBookingsList(bookings || []);
+      setLastSyncedAt(new Date());
+    } catch (err) {
+      console.error("Failed to load show seat status:", err);
     }
+  }, [theatre.id]);
 
-    loadShowStatus();
-    return () => {
-      isMounted = false;
-    };
-  }, [theatre.id, selectedShowId]);
+  useEffect(() => {
+    if (selectedShowId) {
+      setLoading(true);
+      fetchShowData(selectedShowId).finally(() => setLoading(false));
+    }
+  }, [selectedShowId, fetchShowData]);
 
-  // 5. Handle Sync Layout from POS Provider
-  const handleSyncLayout = async () => {
+  // 5. Background Polling (Every 10 seconds for live synchronization)
+  useEffect(() => {
+    if (!selectedShowId) return;
+    const interval = setInterval(() => {
+      fetchShowData(selectedShowId);
+    }, 10000);
+    return () => clearInterval(interval);
+  }, [selectedShowId, fetchShowData]);
+
+  // Active Show Details
+  const activeShow = useMemo(() => {
+    return shows.find(s => s.id === selectedShowId);
+  }, [shows, selectedShowId]);
+
+  // Highlighted seat codes when a booking is selected
+  const highlightedSeatCodes = useMemo(() => {
+    if (!selectedBooking) return new Set<string>();
+    const codes = Array.isArray(selectedBooking.seats) ? selectedBooking.seats : [selectedBooking.seats];
+    return new Set<string>(codes.map((c: string) => String(c).toUpperCase().trim()));
+  }, [selectedBooking]);
+
+  // Filtered Bookings List
+  const filteredBookings = useMemo(() => {
+    if (!bookingSearchQuery) return bookingsList;
+    const q = bookingSearchQuery.toLowerCase().trim();
+    return bookingsList.filter((b: any) =>
+      b.bookingNumber?.toLowerCase().includes(q) ||
+      b.customerName?.toLowerCase().includes(q) ||
+      b.customerPhone?.toLowerCase().includes(q) ||
+      (Array.isArray(b.seats) && b.seats.some((s: string) => s.toLowerCase().includes(q))) ||
+      b.ticketCode?.toLowerCase().includes(q)
+    );
+  }, [bookingsList, bookingSearchQuery]);
+
+  // 6. Handle Seat Click
+  const handleSeatClick = (seat: SeatItem) => {
+    setSelectedSeat(seat);
+
+    // If booked, locate and select its booking in the right panel
+    if (seat.bookingRef || seat.bookingId) {
+      const match = bookingsList.find(b =>
+        b.id === seat.bookingId ||
+        b.bookingNumber === seat.bookingRef ||
+        seat.bookingRef?.includes(b.bookingNumber) ||
+        (Array.isArray(b.seats) && b.seats.includes(seat.seatCode))
+      );
+      if (match) {
+        setSelectedBooking(match);
+      }
+    } else {
+      setSelectedBooking(null);
+    }
+  };
+
+  // 7. Handle Guest Check-in Action
+  const handleCheckInGuest = async (bookingId: string) => {
+    if (!selectedShowId || !bookingId) return;
+    try {
+      const res = await theatreOperationsService.checkInShowBooking(theatre.id, selectedShowId, bookingId);
+      showNotification(res.message || "Guest admission confirmed. Turnstile cleared.", "success");
+      // Refresh status
+      await fetchShowData(selectedShowId);
+    } catch (err: any) {
+      showNotification(err.message || "Failed to process check-in", "error");
+    }
+  };
+
+  // 8. Handle Staff Block / Release Seat
+  const handleToggleBlockSeat = async (seat: SeatItem) => {
     if (!selectedScreenId) return;
     try {
-      setSyncingPos(true);
-      setSyncMessage(null);
-      const res = await theatreOperationsService.syncScreenLayoutFromPos(theatre.id, selectedScreenId);
-      setSyncMessage({
-        text: res.data?.message || "Seat layout successfully imported from POS provider.",
-        type: "success"
-      });
-      // Refresh layout
-      if (selectedShowId) {
-        const refreshed = await theatreOperationsService.getShowSeatStatus(theatre.id, selectedShowId);
-        if (refreshed.data) {
-          setSummary(refreshed.data.summary);
-          setLayoutRows(refreshed.data.layout?.rows || []);
-        }
+      if (seat.isBlocked || seat.status === "BLOCKED") {
+        await theatreOperationsService.releaseSeat(theatre.id, selectedScreenId, seat.seatCode);
+        showNotification(`Seat ${seat.seatCode} released and is now Available.`, "success");
       } else {
-        await loadPhysicalScreenLayout(selectedScreenId);
+        await theatreOperationsService.blockSeat(theatre.id, selectedScreenId, seat.seatCode);
+        showNotification(`Seat ${seat.seatCode} marked as Blocked for staff hold.`, "success");
       }
+      await fetchShowData(selectedShowId);
+      setSelectedSeat(null);
     } catch (err: any) {
-      setSyncMessage({
-        text: err.message || "Failed to synchronize seat layout from POS provider.",
-        type: "error"
-      });
-    } finally {
-      setSyncingPos(false);
-      setTimeout(() => setSyncMessage(null), 5000);
+      showNotification(err.message || "Action declined by server", "error");
     }
   };
 
-  // 6. Handle Refresh Live Seat Availability
-  const handleRefreshAvailability = async () => {
+  // 9. Handle Release Expired Locks
+  const handleReleaseExpiredLocks = async () => {
     if (!selectedShowId) return;
     try {
-      setRefreshing(true);
-      const res = await theatreOperationsService.refreshShowSeatAvailability(theatre.id, selectedShowId);
-      if (res.data) {
-        setSummary(res.data.summary);
-        setLayoutRows(res.data.layout?.rows || []);
-      }
-    } catch (err) {
-      console.error("Refresh failed:", err);
-    } finally {
-      setRefreshing(false);
+      const res = await theatreOperationsService.releaseExpiredLocks(theatre.id, selectedShowId);
+      showNotification(res.message || `Expired locks cleared (${res.releasedCount || 0} released).`, "success");
+      await fetchShowData(selectedShowId);
+    } catch (err: any) {
+      showNotification(err.message || "Failed to release expired locks", "error");
     }
   };
 
-  // Quick Date Selectors
-  const todayStr = useMemo(() => new Date().toISOString().split("T")[0], []);
-  const tomorrowStr = useMemo(() => {
-    const t = new Date(Date.now() + 24 * 3600000);
-    return t.toISOString().split("T")[0];
-  }, []);
-
-  // Format Helper
-  const formatSyncTime = (iso?: string | null) => {
-    if (!iso) return "Never";
-    try {
-      const d = new Date(iso);
-      return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
-    } catch {
-      return iso;
+  // 10. Handle Fullscreen Toggle
+  const handleToggleFullscreen = () => {
+    if (!mapContainerRef.current) return;
+    if (!document.fullscreenElement) {
+      mapContainerRef.current.requestFullscreen().catch(() => {});
+      setIsFullscreen(true);
+    } else {
+      document.exitFullscreen().catch(() => {});
+      setIsFullscreen(false);
     }
   };
+
+  // Zoom helpers
+  const handleZoomIn = () => setZoom(prev => Math.min(2.0, Number((prev + 0.15).toFixed(2))));
+  const handleZoomOut = () => setZoom(prev => Math.max(0.6, Number((prev - 0.15).toFixed(2))));
+  const handleFitToScreen = () => setZoom(1.0);
+
+  // Group layout rows into Sections (Balcony/VIP, Premium, Executive)
+  const sections = useMemo(() => {
+    const vipRows = layoutRows.filter(r => r.category === "RECLINER" || r.row === "J" || r.row === "K");
+    const premRows = layoutRows.filter(r => r.category === "PREMIUM" && r.row !== "J" && r.row !== "K");
+    const regRows = layoutRows.filter(r => r.category !== "RECLINER" && r.category !== "PREMIUM");
+
+    return [
+      { id: "vip", title: "BALCONY & VIP RECLINER LOUNGE", rows: vipRows },
+      { id: "premium", title: "PREMIUM TIER AUDITORIUM", rows: premRows },
+      { id: "regular", title: "EXECUTIVE STALLS", rows: regRows }
+    ].filter(s => s.rows.length > 0);
+  }, [layoutRows]);
 
   return (
-    <div className="space-y-6 text-left select-none text-text-primary">
-      {/* 1. HEADER SECTION & TITLE */}
-      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 border-b border-white/5 pb-5">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-gold animate-pulse" />
-            <span className="text-[10px] text-gold font-bold uppercase tracking-[0.2em]">
-              Authoritative Inventory System
-            </span>
+    <div
+      ref={mapContainerRef}
+      className={`h-full w-full flex flex-col overflow-hidden text-zinc-100 bg-[#0A0A0B] font-sans ${
+        isFullscreen ? "p-4" : ""
+      }`}
+    >
+      
+      {/* =========================================================================
+          TOP CONTEXT & CONTROL BAR
+          ========================================================================= */}
+      <header className="bg-[#121215] border-b border-white/5 px-4 py-3 shrink-0 flex flex-wrap items-center justify-between gap-3 select-none">
+        
+        {/* Selected Movie & Show Context Banner */}
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-12 rounded-lg bg-zinc-800 overflow-hidden shrink-0 border border-white/10 hidden sm:block">
+            <img
+              src={activeShow?.posterUrl || "https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=200"}
+              alt={activeShow?.movieTitle || "Movie"}
+              className="w-full h-full object-cover"
+            />
           </div>
-          <h2 className="text-xl md:text-2xl font-display font-bold text-white tracking-wide mt-1">
-            Seat Layout & Show-wise Occupancy
-          </h2>
-          <p className="text-xs text-text-secondary mt-0.5">
-            Original auditorium blueprint mapping, live POS turnstile synchronization, and show-instance seat availability.
-          </p>
-        </div>
-
-        {/* Integration Status Badge & Top Actions */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="bg-[#121215] border border-white/10 rounded-xl px-3.5 py-2 flex items-center gap-2 shadow-sm">
-            <Cpu className="w-4 h-4 text-gold" />
-            <div className="text-[11px] font-mono leading-tight">
-              <div className="flex items-center gap-1.5 font-bold text-white">
-                <span>{posInfo.provider}</span>
-                <span className={`text-[9px] px-1.5 py-0.2 rounded font-bold ${
-                  posInfo.status === "CONNECTED" || posInfo.status === "ONLINE"
-                    ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
-                    : posInfo.status === "TESTING"
-                    ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                    : "bg-white/10 text-text-muted"
-                }`}>
-                  {posInfo.status}
-                </span>
-              </div>
-              <span className="text-[10px] text-text-secondary">
-                Synced: {formatSyncTime(posInfo.lastSync)}
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              <h1 className="text-sm font-bold text-zinc-100 tracking-wide truncate max-w-xs md:max-w-md">
+                {activeShow?.movieTitle || "Live Auditorium Seat Plan"}
+              </h1>
+              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-gold/20 text-gold uppercase border border-gold/30">
+                {activeShow?.format || "4K Laser"}
               </span>
             </div>
+            <p className="text-[11px] text-zinc-400 mt-0.5 font-mono">
+              Venue: <span className="text-gold font-semibold">{theatre.name}</span> • Audi: {summary?.screenName || "Screen 1"}
+            </p>
           </div>
-
-          <button
-            onClick={handleSyncLayout}
-            disabled={syncingPos}
-            className="px-4 py-2 bg-gold/15 hover:bg-gold/25 text-gold border border-gold/30 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm disabled:opacity-50"
-            title="Import original seat layout from POS"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${syncingPos ? "animate-spin" : ""}`} />
-            <span>{syncingPos ? "Importing..." : "Sync Seat Layout"}</span>
-          </button>
-
-          <button
-            onClick={handleRefreshAvailability}
-            disabled={refreshing || !selectedShowId}
-            className="px-4 py-2 bg-white/5 hover:bg-white/10 text-white border border-white/10 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm disabled:opacity-40"
-            title="Refresh show occupancy"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>{refreshing ? "Checking..." : "Live Refresh"}</span>
-          </button>
         </div>
-      </div>
 
-      {/* SYNC NOTIFICATION BANNER */}
-      {syncMessage && (
-        <div className={`p-3.5 rounded-xl text-xs font-bold flex items-center gap-2 border ${
-          syncMessage.type === "success"
-            ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
-            : "bg-red-500/10 border-red-500/30 text-red-400"
-        }`}>
-          {syncMessage.type === "success" ? <CheckCircle className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
-          <span>{syncMessage.text}</span>
-        </div>
-      )}
-
-      {/* STALE OR OUTAGE WARNING BANNER */}
-      {summary?.syncWarning && (
-        <div className="p-3 bg-amber-500/10 border border-amber-500/25 rounded-xl text-xs text-amber-300 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>{summary.syncWarning}</span>
-          </div>
-          <span className="text-[10px] uppercase font-mono font-bold tracking-wider text-amber-400/80 shrink-0">
-            Authoritative Isolation Active
-          </span>
-        </div>
-      )}
-
-      {/* 2. TOP FILTER CONTROLS BAR */}
-      <div className="bg-[#121215] border border-white/10 rounded-2xl p-5 shadow-xl space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-          {/* Theatre Selector (Authorized locked) */}
-          <div className="space-y-1.5">
-            <label className="text-[10px] font-bold text-text-secondary uppercase tracking-wider block">
-              Authorized Theatre
-            </label>
-            <div className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs font-bold text-gold truncate">
-              {theatre.name} ({theatre.city})
-            </div>
-          </div>
-
-          {/* Screen / Auditorium Selector */}
-          <div className="space-y-1.5">
-            <label className="text-[10px] font-bold text-text-secondary uppercase tracking-wider flex items-center gap-1">
-              <Layers className="w-3 h-3 text-gold" />
-              <span>Auditorium / Screen</span>
-            </label>
+        {/* Dynamic Selectors: Screen, Date, Showtime */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {/* Screen Selector */}
+          <div className="flex items-center gap-1.5 bg-[#1A1A1E] border border-white/10 rounded-xl px-2.5 py-1.5">
+            <Layers className="w-3.5 h-3.5 text-gold shrink-0" />
             <select
               value={selectedScreenId}
               onChange={(e) => setSelectedScreenId(e.target.value)}
-              className="w-full bg-[#18181C] border border-white/10 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-gold cursor-pointer"
+              className="bg-transparent text-zinc-200 text-xs font-bold focus:outline-none cursor-pointer"
             >
-              {screens.map((s) => (
-                <option key={s.id} value={s.id} className="bg-[#121215]">
-                  {s.name} ({s.capacity || s.configuredSeats} Seats)
+              {screens.map(sc => (
+                <option key={sc.id} value={sc.id} className="bg-[#121215] text-zinc-200">
+                  {sc.name}
                 </option>
               ))}
             </select>
           </div>
 
-          {/* Show Date Picker */}
-          <div className="space-y-1.5">
-            <label className="text-[10px] font-bold text-text-secondary uppercase tracking-wider flex items-center gap-1">
-              <Calendar className="w-3 h-3 text-gold" />
-              <span>Show Date</span>
-            </label>
-            <div className="flex gap-1.5">
-              <input
-                type="date"
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className="w-full bg-[#18181C] border border-white/10 rounded-xl px-3 py-1.5 text-xs font-bold text-white focus:outline-none focus:border-gold cursor-pointer"
-              />
-            </div>
+          {/* Date Selector */}
+          <div className="flex items-center gap-1.5 bg-[#1A1A1E] border border-white/10 rounded-xl px-2.5 py-1.5">
+            <Calendar className="w-3.5 h-3.5 text-gold shrink-0" />
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              className="bg-transparent text-zinc-200 text-xs font-bold focus:outline-none cursor-pointer"
+            />
           </div>
 
-          {/* Movie / Show Selector */}
-          <div className="space-y-1.5 sm:col-span-2">
-            <label className="text-[10px] font-bold text-text-secondary uppercase tracking-wider flex items-center gap-1">
-              <Clock className="w-3 h-3 text-gold" />
-              <span>Movie & Showtime Slot</span>
-            </label>
-            {shows.length > 0 ? (
-              <select
-                value={selectedShowId}
-                onChange={(e) => setSelectedShowId(e.target.value)}
-                className="w-full bg-[#18181C] border border-white/10 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-gold cursor-pointer"
-              >
-                {shows.map((sh) => (
-                  <option key={sh.id} value={sh.id} className="bg-[#121215]">
-                    {sh.timeSlot} — {sh.movieTitle} [{sh.format || "2D"}] ({sh.language || "Native"})
+          {/* Showtime Selector */}
+          <div className="flex items-center gap-1.5 bg-[#1A1A1E] border border-white/10 rounded-xl px-2.5 py-1.5">
+            <Clock className="w-3.5 h-3.5 text-gold shrink-0" />
+            <select
+              value={selectedShowId}
+              onChange={(e) => setSelectedShowId(e.target.value)}
+              className="bg-transparent text-zinc-200 text-xs font-bold focus:outline-none cursor-pointer"
+            >
+              {shows.length === 0 ? (
+                <option value="" className="bg-[#121215] text-zinc-500">No shows</option>
+              ) : (
+                shows.map(s => (
+                  <option key={s.id} value={s.id} className="bg-[#121215] text-zinc-200">
+                    {s.timeSlot} - {s.movieTitle}
                   </option>
-                ))}
-              </select>
-            ) : (
-              <div className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-text-muted italic">
-                No shows scheduled on {selectedDate}
-              </div>
-            )}
+                ))
+              )}
+            </select>
           </div>
         </div>
 
-        {/* Date Quick Presets */}
-        <div className="flex items-center gap-2 pt-1 border-t border-white/5">
-          <span className="text-[10px] uppercase font-bold text-text-secondary mr-1">Quick Select:</span>
+        {/* Top Quick Action Buttons */}
+        <div className="flex items-center gap-2">
+          {/* Release Expired Holds */}
           <button
-            onClick={() => setSelectedDate(todayStr)}
-            className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer border ${
-              selectedDate === todayStr
-                ? "bg-gold text-black border-gold"
-                : "bg-white/5 text-text-secondary border-white/10 hover:border-white/20"
-            }`}
+            type="button"
+            onClick={handleReleaseExpiredLocks}
+            disabled={!selectedShowId}
+            className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-300 hover:text-gold text-xs font-bold flex items-center gap-1.5 border border-white/5 transition-colors cursor-pointer"
+            title="Clean expired locks"
           >
-            Today
+            <Unlock className="w-3.5 h-3.5 text-gold" />
+            <span className="hidden md:inline">Release Holds</span>
           </button>
+
+          {/* Refresh Action */}
           <button
-            onClick={() => setSelectedDate(tomorrowStr)}
-            className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer border ${
-              selectedDate === tomorrowStr
-                ? "bg-gold text-black border-gold"
-                : "bg-white/5 text-text-secondary border-white/10 hover:border-white/20"
-            }`}
+            type="button"
+            onClick={() => selectedShowId && fetchShowData(selectedShowId)}
+            className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-gold transition-colors cursor-pointer border-0"
+            title="Refresh Authoritative Inventory"
           >
-            Tomorrow
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-gold" : ""}`} />
+          </button>
+
+          {/* Fullscreen Toggle */}
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer border-0"
+            title="Toggle Fullscreen"
+          >
+            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+          </button>
+
+          {/* Toggle Right Booking Sidebar */}
+          <button
+            type="button"
+            onClick={() => setIsRightSidebarOpen(!isRightSidebarOpen)}
+            className="p-2 rounded-lg bg-gold/15 text-gold hover:bg-gold/25 transition-colors cursor-pointer border border-gold/30"
+            title="Toggle Booking Management Panel"
+          >
+            {isRightSidebarOpen ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
           </button>
         </div>
-      </div>
 
-      {/* 3. SHOW BOOKING & OCCUPANCY METRICS SUMMARY */}
-      {summary && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
-          {/* Total Configured */}
-          <div className="bg-[#121215] border border-white/10 rounded-xl p-3.5 space-y-1 shadow-md">
-            <span className="text-[9px] font-bold uppercase tracking-wider text-text-secondary block">
-              Configured Seats
-            </span>
-            <div className="text-xl font-mono font-bold text-white">
-              {summary.totalConfiguredSeats}
-            </div>
-            <span className="text-[9px] text-text-muted">Total physical count</span>
-          </div>
+      </header>
 
-          {/* Sellable Seats */}
-          <div className="bg-[#121215] border border-white/10 rounded-xl p-3.5 space-y-1 shadow-md">
-            <span className="text-[9px] font-bold uppercase tracking-wider text-text-secondary block">
-              Sellable Seats
-            </span>
-            <div className="text-xl font-mono font-bold text-blue-400">
-              {summary.sellableSeats}
-            </div>
-            <span className="text-[9px] text-text-muted">Denominator capacity</span>
+      {/* Action Notification Toast */}
+      {actionMessage && (
+        <div className={`mx-4 mt-2 p-2.5 rounded-xl text-xs flex items-center justify-between border shadow-lg ${
+          actionMessage.type === "success"
+            ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+            : "bg-red-500/15 border-red-500/30 text-red-300"
+        }`}>
+          <div className="flex items-center gap-2">
+            {actionMessage.type === "success" ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <AlertTriangle className="w-4 h-4 text-red-400" />}
+            <span>{actionMessage.text}</span>
           </div>
-
-          {/* Booked / Sold */}
-          <div className="bg-[#121215] border border-white/10 rounded-xl p-3.5 space-y-1 shadow-md">
-            <span className="text-[9px] font-bold uppercase tracking-wider text-text-secondary block">
-              Booked / Sold
-            </span>
-            <div className="text-xl font-mono font-bold text-emerald-400">
-              {summary.bookedSeats}
-            </div>
-            <span className="text-[9px] text-text-muted">Confirmed turnstiles</span>
-          </div>
-
-          {/* Temporarily Held */}
-          <div className="bg-[#121215] border border-white/10 rounded-xl p-3.5 space-y-1 shadow-md">
-            <span className="text-[9px] font-bold uppercase tracking-wider text-text-secondary block">
-              Held / Locked
-            </span>
-            <div className="text-xl font-mono font-bold text-amber-400">
-              {summary.temporarilyHeldSeats}
-            </div>
-            <span className="text-[9px] text-text-muted">Active checkout holds</span>
-          </div>
-
-          {/* Blocked / Unavailable */}
-          <div className="bg-[#121215] border border-white/10 rounded-xl p-3.5 space-y-1 shadow-md">
-            <span className="text-[9px] font-bold uppercase tracking-wider text-text-secondary block">
-              Blocked / Broken
-            </span>
-            <div className="text-xl font-mono font-bold text-red-400">
-              {summary.blockedSeats}
-            </div>
-            <span className="text-[9px] text-text-muted">Safety / maintenance</span>
-          </div>
-
-          {/* Occupancy % */}
-          <div className="bg-[#121215] border border-gold/30 rounded-xl p-3.5 space-y-1 shadow-md bg-gold/[0.03]">
-            <span className="text-[9px] font-bold uppercase tracking-wider text-gold block">
-              Occupancy Rate
-            </span>
-            <div className="text-xl font-mono font-extrabold text-gold">
-              {summary.occupancyPercentage}%
-            </div>
-            <div className="w-full bg-white/10 h-1 rounded-full overflow-hidden">
-              <div
-                className="bg-gold h-full rounded-full transition-all duration-500"
-                style={{ width: `${Math.min(100, summary.occupancyPercentage)}%` }}
-              />
-            </div>
-          </div>
-
-          {/* Gross Box Office Revenue */}
-          <div className="bg-[#121215] border border-white/10 rounded-xl p-3.5 space-y-1 shadow-md sm:col-span-1 col-span-2">
-            <span className="text-[9px] font-bold uppercase tracking-wider text-text-secondary block">
-              Show Gross
-            </span>
-            <div className="text-xl font-mono font-bold text-white">
-              ₹{Number(summary.grossBookingAmount || 0).toLocaleString("en-IN")}
-            </div>
-            <span className="text-[9px] text-text-muted">Actual ticket receipts</span>
-          </div>
+          <button onClick={() => setActionMessage(null)} className="text-zinc-400 hover:text-white cursor-pointer border-0 bg-transparent">
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
-      {/* 4. MAIN AUDITORIUM SEAT MAP RENDERING CONTAINER */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
-        {/* Visual Seating Map */}
-        <div className="lg:col-span-3 bg-[#121215] border border-white/10 rounded-2xl p-6 flex flex-col items-center justify-center space-y-6 shadow-2xl relative overflow-hidden">
-          {/* CINEMA SCREEN PROJECTION ARC */}
-          <div className="w-4/5 mx-auto text-center space-y-2">
-            <div className="h-2 w-full bg-gradient-to-b from-gold via-gold/60 to-transparent rounded-t-full shadow-[0_6px_25px_rgba(212,175,55,0.45)]" />
-            <div className="flex items-center justify-center gap-2">
-              <span className="text-[10px] font-mono font-bold tracking-[0.3em] text-gold/80 uppercase">
-                {screenType === "IMAX_LASER"
-                  ? "IMAX GRAND CURVED LASER SCREEN"
-                  : screenType === "VIP_LOUNGE"
-                  ? "VIP PRIVATE LOUNGE PROJECTION"
-                  : "DOLBY ATMOS 4K HIGH CONTRAST SCREEN"}
+      {/* =========================================================================
+          MAIN 2-COLUMN SPLIT: CENTRE AUDITORIUM MAP + RIGHT BOOKING PANEL
+          ========================================================================= */}
+      <div className="flex-1 flex overflow-hidden relative">
+        
+        {/* =========================================================================
+            CENTRE WORKSPACE: LARGE INTERACTIVE AUDITORIUM MAP
+            ========================================================================= */}
+        <div className="flex-1 flex flex-col overflow-hidden bg-[#0D0D11] relative">
+          
+          {/* Floating Zoom & Canvas Controls Bar */}
+          <div className="absolute top-4 left-4 z-20 flex items-center gap-1 bg-[#1A1A1E]/90 backdrop-blur-md border border-white/10 rounded-xl p-1 shadow-2xl">
+            <button
+              type="button"
+              onClick={handleZoomIn}
+              className="p-1.5 hover:bg-white/10 text-zinc-300 hover:text-gold rounded-lg transition-colors cursor-pointer border-0"
+              title="Zoom In"
+            >
+              <ZoomIn className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleZoomOut}
+              className="p-1.5 hover:bg-white/10 text-zinc-300 hover:text-gold rounded-lg transition-colors cursor-pointer border-0"
+              title="Zoom Out"
+            >
+              <ZoomOut className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleFitToScreen}
+              className="px-2 py-1 hover:bg-white/10 text-zinc-300 hover:text-gold rounded-lg font-mono text-[10px] font-bold transition-colors cursor-pointer border-0 flex items-center gap-1"
+              title="Fit to Screen (100%)"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>{Math.round(zoom * 100)}%</span>
+            </button>
+          </div>
+
+          {/* Canvas Scroll & Pan Wrapper */}
+          <div className="flex-1 overflow-auto p-6 md:p-10 flex flex-col items-center justify-start select-none no-scrollbar">
+            
+            {/* Scaled Auditorium Container */}
+            <div
+              style={{ transform: `scale(${zoom})`, transformOrigin: "top center" }}
+              className="transition-transform duration-200 flex flex-col items-center space-y-8 min-w-[720px] pb-16"
+            >
+              
+              {/* Cinema Screen Curved Stage Visual */}
+              <div className="w-3/4 max-w-2xl flex flex-col items-center space-y-1 pt-2">
+                <div className="w-full h-3 rounded-t-[100px] bg-gradient-to-b from-gold/60 via-gold/30 to-transparent border-t-2 border-gold shadow-[0_-8px_25px_rgba(212,175,55,0.25)]" />
+                <span className="text-[10px] font-mono uppercase tracking-[0.35em] text-zinc-400">
+                  {summary?.screenName || "AUDITORIUM 1"} • ALL EYES TOWARDS THE SCREEN
+                </span>
+              </div>
+
+              {/* Auditorium Layout Sections */}
+              {loading ? (
+                <div className="py-24 flex flex-col items-center justify-center text-zinc-400 space-y-3">
+                  <RefreshCw className="w-8 h-8 text-gold animate-spin" />
+                  <span className="text-xs font-mono">Loading canonical auditorium seat blueprint...</span>
+                </div>
+              ) : (
+                <div className="space-y-6 w-full flex flex-col items-center">
+                  {sections.map(section => (
+                    <div key={section.id} className="space-y-2.5 w-full flex flex-col items-center">
+                      
+                      {/* Section Header Label */}
+                      <div className="flex items-center gap-2 px-3 py-1 bg-[#1A1A1E] border border-white/5 rounded-full text-[9px] uppercase font-bold tracking-widest text-zinc-400">
+                        <span className="w-1.5 h-1.5 rounded-full bg-gold" />
+                        <span>{section.title}</span>
+                      </div>
+
+                      {/* Row List in Section */}
+                      <div className="space-y-1.5">
+                        {section.rows.map(row => (
+                          <div key={row.row} className="flex items-center justify-center gap-1.5">
+                            
+                            {/* Left Row Identifier */}
+                            <span className="w-6 text-center font-mono font-bold text-xs text-zinc-500">
+                              {row.row}
+                            </span>
+
+                            {/* Seat Buttons Grid */}
+                            <div className="flex items-center gap-1.5">
+                              {row.seats.map((seat, seatIdx) => {
+                                const isAvailable = seat.status === "AVAILABLE";
+                                const isBooked = seat.status === "BOOKED";
+                                const isLocked = seat.status === "LOCKED";
+                                const isBlocked = seat.status === "BLOCKED";
+                                const isCheckedIn = seat.status === "CHECKED_IN" || seat.isCheckedIn;
+                                const isSelected = selectedSeat?.seatCode === seat.seatCode;
+                                const isHighlightedByBooking = highlightedSeatCodes.has(seat.seatCode);
+
+                                // Distinct Seat Visual Colors matching Section 3
+                                let colorClass = "bg-emerald-500/20 text-emerald-300 border-emerald-500/50 hover:bg-emerald-500 hover:text-black hover:border-emerald-400 cursor-pointer";
+
+                                if (isBlocked) {
+                                  colorClass = "bg-zinc-800 text-zinc-500 border-zinc-700 opacity-40 cursor-not-allowed";
+                                } else if (isCheckedIn) {
+                                  colorClass = "bg-emerald-900/80 text-emerald-200 border-emerald-600 ring-1 ring-emerald-400 shadow-md shadow-emerald-500/30 cursor-pointer";
+                                } else if (isBooked) {
+                                  colorClass = "bg-red-500/30 text-red-300 border-red-500/50 hover:border-red-400 cursor-pointer";
+                                } else if (isLocked) {
+                                  colorClass = "bg-amber-500/30 text-amber-300 border-amber-500/50 animate-pulse cursor-pointer";
+                                }
+
+                                if (isHighlightedByBooking || isSelected) {
+                                  colorClass = "bg-purple-600 text-white border-purple-300 ring-2 ring-purple-400 shadow-lg shadow-purple-500/50 scale-105 z-10 cursor-pointer";
+                                }
+
+                                return (
+                                  <React.Fragment key={seat.id || seat.seatCode}>
+                                    {/* Aisle Gap Divider */}
+                                    {seat.isAisleGap && (
+                                      <div className="w-5 shrink-0" />
+                                    )}
+
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSeatClick(seat)}
+                                      title={`${seat.seatCode} (${seat.category}) - ₹${seat.price} [${seat.status}]${seat.bookingRef ? ` Ref: ${seat.bookingRef}` : ""}`}
+                                      className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg font-mono text-[10px] font-bold flex flex-col items-center justify-center transition-all border ${colorClass}`}
+                                    >
+                                      <span>{seat.number}</span>
+                                      {isCheckedIn && (
+                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 mt-[-2px]" />
+                                      )}
+                                    </button>
+                                  </React.Fragment>
+                                );
+                              })}
+                            </div>
+
+                            {/* Right Row Identifier */}
+                            <span className="w-6 text-center font-mono font-bold text-xs text-zinc-500">
+                              {row.row}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                    </div>
+                  ))}
+                </div>
+              )}
+
+            </div>
+          </div>
+
+          {/* =========================================================================
+              BOTTOM SEAT STATUS COLOURS LEGEND
+              ========================================================================= */}
+          <footer className="bg-[#121215] border-t border-white/5 px-6 py-2.5 shrink-0 flex flex-wrap items-center justify-between gap-4 select-none text-[10px] font-mono">
+            
+            <div className="flex flex-wrap items-center gap-4">
+              <span className="text-zinc-500 uppercase tracking-widest font-bold">Status Legend:</span>
+              
+              {/* AVAILABLE – Green */}
+              <div className="flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded bg-emerald-500/30 border border-emerald-400 inline-block" />
+                <span className="text-zinc-300">Available</span>
+              </div>
+
+              {/* BOOKED – Red */}
+              <div className="flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded bg-red-500/40 border border-red-500 inline-block" />
+                <span className="text-zinc-300">Booked</span>
+              </div>
+
+              {/* LOCKED – Yellow or Orange */}
+              <div className="flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded bg-amber-500/40 border border-amber-400 inline-block" />
+                <span className="text-zinc-300">Locked / Hold</span>
+              </div>
+
+              {/* SELECTED – Purple or Blue */}
+              <div className="flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded bg-purple-600 border border-purple-400 inline-block" />
+                <span className="text-zinc-300">Selected</span>
+              </div>
+
+              {/* BLOCKED – Grey */}
+              <div className="flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded bg-zinc-800 border border-zinc-700 opacity-60 inline-block" />
+                <span className="text-zinc-300">Blocked</span>
+              </div>
+
+              {/* CHECKED-IN – Darker Green */}
+              <div className="flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded bg-emerald-900 border border-emerald-600 ring-1 ring-emerald-400 inline-block" />
+                <span className="text-zinc-300">Checked-in</span>
+              </div>
+            </div>
+
+            {/* Live Polling Sync Status Pill */}
+            <div className="flex items-center gap-2 bg-[#1A1A1E] px-3 py-1 rounded-full border border-white/5">
+              <Radio className="w-3 h-3 text-emerald-400 animate-pulse" />
+              <span className="text-zinc-400">
+                Live Polling (10s) • Synced {lastSyncedAt.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
               </span>
             </div>
-          </div>
 
-          {/* SEAT GRID MATRIX */}
-          <div className="w-full overflow-x-auto py-4 flex flex-col items-center space-y-2.5">
-            {loading ? (
-              <div className="py-20 flex flex-col items-center gap-3 text-text-muted">
-                <RefreshCw className="w-6 h-6 animate-spin text-gold" />
-                <span className="text-xs font-mono">Calibrating auditorium blueprint...</span>
-              </div>
-            ) : layoutRows.length === 0 ? (
-              <div className="py-16 text-center text-text-secondary space-y-2">
-                <Info className="w-8 h-8 text-gold mx-auto" />
-                <p className="text-xs">No seats mapped for this screen yet.</p>
-                <button
-                  onClick={handleSyncLayout}
-                  className="px-4 py-2 bg-gold text-black rounded-lg text-xs font-bold uppercase cursor-pointer"
-                >
-                  Import Layout
-                </button>
-              </div>
-            ) : (
-              layoutRows.map((rowGroup) => {
-                return (
-                  <div key={rowGroup.row} className="flex items-center gap-2 min-w-max">
-                    {/* Left Row Header */}
-                    <span className="w-6 text-right font-mono text-xs font-bold text-text-secondary select-none">
-                      {rowGroup.row}
-                    </span>
+          </footer>
 
-                    {/* Seats in Row */}
-                    <div className="flex items-center gap-1.5">
-                      {rowGroup.seats.map((seat, seatIdx) => {
-                        const isSelected = selectedSeatDetails?.seatCode === seat.seatCode;
-                        
-                        // Status badge styling with accessible text/patterns
-                        let btnStyle = "bg-[#18181C] text-text-secondary border-white/10 hover:border-gold hover:text-white";
-                        let statusIcon = null;
-
-                        if (seat.status === "BOOKED") {
-                          btnStyle = "bg-red-950/70 text-red-300 border-red-500/40 cursor-pointer";
-                          statusIcon = "✓";
-                        } else if (seat.status === "LOCKED") {
-                          btnStyle = "bg-amber-950/70 text-amber-300 border-amber-500/50 animate-pulse";
-                          statusIcon = "⏱";
-                        } else if (seat.status === "BLOCKED") {
-                          btnStyle = "bg-white/5 text-white/30 border-white/5 cursor-not-allowed";
-                          statusIcon = "✕";
-                        } else if (seat.status === "UNKNOWN") {
-                          btnStyle = "bg-purple-950/50 text-purple-300 border-purple-500/30";
-                          statusIcon = "?";
-                        } else if (seat.isWheelchair) {
-                          btnStyle = "bg-indigo-950/60 text-indigo-300 border-indigo-500/40 hover:border-indigo-400";
-                          statusIcon = "♿";
-                        } else if (seat.category === "RECLINER") {
-                          btnStyle = "bg-amber-900/30 text-amber-200 border-amber-500/30 hover:border-gold";
-                        } else if (seat.category === "SOFA") {
-                          btnStyle = "bg-pink-950/40 text-pink-300 border-pink-500/30 hover:border-pink-400";
-                        }
-
-                        if (isSelected) {
-                          btnStyle = "ring-2 ring-gold scale-110 shadow-lg shadow-gold/20 font-extrabold z-10 " + btnStyle;
-                        }
-
-                        // Render aisle spacer if this column represents an aisle gap
-                        const isPrevSeatFar = seatIdx > 0 && (seat.colIndex - rowGroup.seats[seatIdx - 1].colIndex > 1);
-
-                        return (
-                          <React.Fragment key={seat.seatCode}>
-                            {isPrevSeatFar && (
-                              <div className="w-5 text-center text-[8px] text-white/10 select-none">
-                                •
-                              </div>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setSelectedSeatDetails(seat)}
-                              className={`w-7 h-7 rounded text-[10px] font-mono font-bold flex items-center justify-center transition-all cursor-pointer border ${btnStyle}`}
-                              title={`${seat.seatCode} (${seat.category}) - ${seat.status} - ₹${seat.price}`}
-                            >
-                              {statusIcon || seat.number}
-                            </button>
-                          </React.Fragment>
-                        );
-                      })}
-                    </div>
-
-                    {/* Right Row Header */}
-                    <span className="w-6 text-left font-mono text-xs font-bold text-text-secondary select-none">
-                      {rowGroup.row}
-                    </span>
-                  </div>
-                );
-              })
-            )}
-          </div>
-
-          {/* 5. VISUAL STATUS & CATEGORY LEGEND */}
-          <div className="w-full border-t border-white/10 pt-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-[10px] uppercase font-bold text-text-secondary">
-            <div className="flex items-center gap-1.5">
-              <span className="w-3.5 h-3.5 rounded bg-[#18181C] border border-white/20 inline-block" />
-              <span>Available</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="w-3.5 h-3.5 rounded bg-red-950/80 border border-red-500/50 flex items-center justify-center text-[7px] text-red-300">✓</span>
-              <span className="text-red-300">Booked / Sold</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="w-3.5 h-3.5 rounded bg-amber-950/80 border border-amber-500/60 flex items-center justify-center text-[7px] text-amber-300">⏱</span>
-              <span className="text-amber-300">Held (Cart Lock)</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="w-3.5 h-3.5 rounded bg-white/5 border border-white/10 flex items-center justify-center text-[7px] text-white/40">✕</span>
-              <span>Blocked</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="w-3.5 h-3.5 rounded bg-indigo-950/70 border border-indigo-500/40 flex items-center justify-center text-[7px] text-indigo-300">♿</span>
-              <span className="text-indigo-300">Wheelchair</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="w-3.5 h-3.5 rounded bg-amber-900/40 border border-amber-500/40 inline-block" />
-              <span className="text-amber-200">Recliner</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="w-3.5 h-3.5 rounded bg-purple-950/60 border border-purple-500/40 flex items-center justify-center text-[7px] text-purple-300">?</span>
-              <span className="text-purple-300">Status Unknown</span>
-            </div>
-          </div>
         </div>
 
-        {/* 6. SEAT DETAILS INSPECTOR PANEL */}
-        <div className="bg-[#121215] border border-white/10 rounded-2xl p-5 shadow-2xl space-y-5">
-          <div className="flex items-center justify-between border-b border-white/10 pb-3">
-            <div className="flex items-center gap-2">
-              <Ticket className="w-4 h-4 text-gold" />
-              <h3 className="text-xs font-bold uppercase tracking-wider text-white">
-                Seat Inspector
-              </h3>
-            </div>
-            {selectedSeatDetails && (
+        {/* =========================================================================
+            RIGHT SIDEBAR: BOOKING MANAGEMENT PANEL (Collapsible on tablet)
+            ========================================================================= */}
+        {isRightSidebarOpen && (
+          <aside className="w-80 sm:w-96 bg-[#121215] border-l border-white/5 flex flex-col justify-between shrink-0 overflow-hidden shadow-2xl z-20">
+            
+            {/* Panel Header */}
+            <div className="p-4 border-b border-white/5 flex items-center justify-between shrink-0">
+              <div>
+                <h3 className="text-xs font-bold text-gold uppercase tracking-wider flex items-center gap-1.5">
+                  <Ticket className="w-3.5 h-3.5 text-gold" />
+                  <span>Show Booking Operations</span>
+                </h3>
+                <span className="text-[10px] text-zinc-400 font-mono">
+                  {summary?.screenName || "Screen 1"} • {summary?.showTime || "7:30 PM"}
+                </span>
+              </div>
               <button
-                onClick={() => setSelectedSeatDetails(null)}
-                className="text-text-muted hover:text-white p-1 rounded cursor-pointer"
-                title="Deselect"
+                type="button"
+                onClick={() => setIsRightSidebarOpen(false)}
+                className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-white cursor-pointer border-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
-            )}
-          </div>
+            </div>
 
-          {selectedSeatDetails ? (
-            <div className="space-y-4 text-xs">
-              {/* Highlight Card */}
-              <div className="bg-white/5 border border-white/10 p-4 rounded-xl space-y-2">
+            {/* Scrollable Panel Body */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-4 no-scrollbar text-xs">
+              
+              {/* 1. Realtime Occupancy & Seat Metrics Strip */}
+              <div className="bg-[#18181D] border border-white/5 rounded-2xl p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-2xl font-mono font-extrabold text-gold">
-                    {selectedSeatDetails.seatCode}
-                  </span>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase font-mono ${
-                    selectedSeatDetails.status === "BOOKED"
-                      ? "bg-red-500/20 text-red-400 border border-red-500/30"
-                      : selectedSeatDetails.status === "LOCKED"
-                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                      : selectedSeatDetails.status === "BLOCKED"
-                      ? "bg-white/10 text-white/50 border border-white/10"
-                      : selectedSeatDetails.status === "UNKNOWN"
-                      ? "bg-purple-500/20 text-purple-300 border border-purple-500/30"
-                      : "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
-                  }`}>
-                    {selectedSeatDetails.status}
-                  </span>
+                  <span className="text-[10px] font-bold text-zinc-400 uppercase">Occupancy Ratio</span>
+                  <span className="font-mono font-bold text-gold text-sm">{summary?.occupancyPercentage || 0}%</span>
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-text-secondary pt-1 border-t border-white/5">
-                  <span>Row {selectedSeatDetails.row} · Number {selectedSeatDetails.number}</span>
-                  <span className="font-bold text-white">₹{selectedSeatDetails.price}</span>
-                </div>
-              </div>
-
-              {/* Attributes List */}
-              <div className="space-y-2.5">
-                <div className="flex justify-between items-center py-1 border-b border-white/5">
-                  <span className="text-[10px] text-text-secondary uppercase">Category:</span>
-                  <span className="font-bold text-white uppercase">{selectedSeatDetails.category}</span>
+                
+                {/* Gauge bar */}
+                <div className="w-full bg-zinc-800 h-2 rounded-full overflow-hidden">
+                  <div
+                    className="bg-gradient-to-r from-emerald-500 via-amber-400 to-red-500 h-full rounded-full transition-all duration-500"
+                    style={{ width: `${Math.min(100, summary?.occupancyPercentage || 0)}%` }}
+                  />
                 </div>
 
-                <div className="flex justify-between items-center py-1 border-b border-white/5">
-                  <span className="text-[10px] text-text-secondary uppercase">Show Slot:</span>
-                  <span className="font-bold text-white">{summary?.showTime || "N/A"} ({summary?.showDate})</span>
-                </div>
-
-                <div className="flex justify-between items-center py-1 border-b border-white/5">
-                  <span className="text-[10px] text-text-secondary uppercase">Feature Film:</span>
-                  <span className="font-bold text-gold truncate max-w-[160px]">{summary?.movieTitle || "N/A"}</span>
-                </div>
-
-                <div className="flex justify-between items-center py-1 border-b border-white/5">
-                  <span className="text-[10px] text-text-secondary uppercase">Booking Source:</span>
-                  <span className="font-bold text-white">{selectedSeatDetails.bookingSource || "None / Open"}</span>
-                </div>
-
-                {selectedSeatDetails.bookingRef && (
-                  <div className="flex justify-between items-center py-1 border-b border-white/5">
-                    <span className="text-[10px] text-text-secondary uppercase">Sanitized Ref:</span>
-                    <span className="font-mono text-gold font-bold">{selectedSeatDetails.bookingRef}</span>
+                <div className="grid grid-cols-3 gap-2 pt-1 text-[10px] font-mono text-center">
+                  <div className="bg-white/[0.02] p-1.5 rounded-lg">
+                    <span className="text-zinc-500 block uppercase">Capacity</span>
+                    <span className="font-bold text-zinc-200">{summary?.totalConfiguredSeats || 0}</span>
                   </div>
-                )}
-
-                <div className="flex justify-between items-center py-1 border-b border-white/5">
-                  <span className="text-[10px] text-text-secondary uppercase">Auditorium:</span>
-                  <span className="font-bold text-white">{summary?.screenName}</span>
+                  <div className="bg-white/[0.02] p-1.5 rounded-lg">
+                    <span className="text-emerald-400 block uppercase">Available</span>
+                    <span className="font-bold text-emerald-300">{summary?.remainingAvailableSeats || 0}</span>
+                  </div>
+                  <div className="bg-white/[0.02] p-1.5 rounded-lg">
+                    <span className="text-red-400 block uppercase">Booked</span>
+                    <span className="font-bold text-red-300">{summary?.bookedSeats || 0}</span>
+                  </div>
                 </div>
 
-                <div className="flex justify-between items-center py-1 border-b border-white/5">
-                  <span className="text-[10px] text-text-secondary uppercase">Last Status Check:</span>
-                  <span className="font-mono text-[10px] text-text-muted">
-                    {selectedSeatDetails.lastUpdated ? formatSyncTime(selectedSeatDetails.lastUpdated) : "Live Memory"}
+                <div className="grid grid-cols-2 gap-2 text-[10px] font-mono text-center">
+                  <div className="bg-white/[0.02] p-1.5 rounded-lg">
+                    <span className="text-amber-400 block uppercase">Active Holds</span>
+                    <span className="font-bold text-amber-300">{summary?.temporarilyHeldSeats || 0}</span>
+                  </div>
+                  <div className="bg-white/[0.02] p-1.5 rounded-lg">
+                    <span className="text-emerald-400 block uppercase">Checked In</span>
+                    <span className="font-bold text-emerald-400">{summary?.checkedInSeats || 0}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. Selected Seat Details & Staff Quick Actions */}
+              {selectedSeat && (
+                <div className="bg-[#18181D] border border-gold/40 rounded-2xl p-4 space-y-3 animate-fade-in shadow-xl">
+                  <div className="flex items-center justify-between border-b border-white/5 pb-2">
+                    <span className="text-[10px] font-bold text-gold uppercase tracking-wider flex items-center gap-1.5">
+                      <Sliders className="w-3.5 h-3.5 text-gold" /> Selected Seat Inspector
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSeat(null)}
+                      className="text-zinc-500 hover:text-white"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5 text-[11px]">
+                    <div className="flex justify-between">
+                      <span className="text-zinc-400">Seat Code:</span>
+                      <span className="font-mono font-bold text-gold text-sm">{selectedSeat.seatCode}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-zinc-400">Row & Number:</span>
+                      <span className="font-mono text-zinc-200">Row {selectedSeat.row}, #{selectedSeat.number}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-zinc-400">Tier Category:</span>
+                      <span className="font-bold text-zinc-200">{selectedSeat.category}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-zinc-400">Seat Price:</span>
+                      <span className="font-mono font-bold text-zinc-100">₹{selectedSeat.price}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-zinc-400">Live Status:</span>
+                      <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase font-mono ${
+                        selectedSeat.status === "AVAILABLE"
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : selectedSeat.status === "CHECKED_IN"
+                          ? "bg-emerald-900 text-emerald-200 border border-emerald-500"
+                          : selectedSeat.status === "BOOKED"
+                          ? "bg-red-500/20 text-red-300"
+                          : selectedSeat.status === "LOCKED"
+                          ? "bg-amber-500/20 text-amber-300"
+                          : "bg-zinc-800 text-zinc-400"
+                      }`}>
+                        {selectedSeat.status}
+                      </span>
+                    </div>
+                    {selectedSeat.bookingRef && (
+                      <div className="flex justify-between">
+                        <span className="text-zinc-400">Booking Ref:</span>
+                        <span className="font-mono text-gold font-bold">{selectedSeat.bookingRef}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Staff Seat Actions */}
+                  <div className="pt-2 border-t border-white/5 flex flex-col gap-2">
+                    {selectedSeat.status === "AVAILABLE" && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleBlockSeat(selectedSeat)}
+                        className="w-full py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-xl text-xs font-bold transition-colors cursor-pointer border border-white/10 flex items-center justify-center gap-1.5"
+                      >
+                        <Ban className="w-3.5 h-3.5 text-zinc-400" />
+                        <span>Block Seat (Staff Hold)</span>
+                      </button>
+                    )}
+
+                    {selectedSeat.status === "BLOCKED" && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleBlockSeat(selectedSeat)}
+                        className="w-full py-2 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded-xl text-xs font-bold transition-colors cursor-pointer border border-emerald-500/30 flex items-center justify-center gap-1.5"
+                      >
+                        <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Release Seat (Make Available)</span>
+                      </button>
+                    )}
+
+                    {selectedBooking && !selectedBooking.isCheckedIn && (
+                      <button
+                        type="button"
+                        onClick={() => handleCheckInGuest(selectedBooking.id)}
+                        className="w-full py-2 bg-emerald-500 hover:bg-emerald-600 text-black rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-md shadow-emerald-500/20"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span>Check-in Booking {selectedBooking.bookingNumber}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* 3. Selected Booking Details Card */}
+              {selectedBooking && (
+                <div className="bg-[#18181D] border border-purple-500/40 rounded-2xl p-4 space-y-3 animate-fade-in shadow-xl">
+                  <div className="flex items-center justify-between border-b border-white/5 pb-2">
+                    <span className="text-[10px] font-bold text-purple-300 uppercase tracking-wider flex items-center gap-1.5">
+                      <Ticket className="w-3.5 h-3.5 text-purple-400" /> Linked Booking Details
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedBooking(null)}
+                      className="text-zinc-500 hover:text-white"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5 text-[11px]">
+                    <div className="flex justify-between">
+                      <span className="text-zinc-400">Booking Ref:</span>
+                      <span className="font-mono font-bold text-gold text-sm">{selectedBooking.bookingNumber}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-zinc-400">Customer:</span>
+                      <span className="font-bold text-zinc-200">{selectedBooking.customerName}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-zinc-400">Contact:</span>
+                      <span className="font-mono text-zinc-300">{selectedBooking.customerPhone}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-zinc-400">Seats ({selectedBooking.seatCount || selectedBooking.seats?.length}):</span>
+                      <span className="font-mono font-bold text-purple-300">
+                        {Array.isArray(selectedBooking.seats) ? selectedBooking.seats.join(", ") : selectedBooking.seats}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-zinc-400">Total Paid:</span>
+                      <span className="font-mono font-bold text-zinc-100">₹{selectedBooking.totalAmount}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-zinc-400">Source:</span>
+                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                        selectedBooking.isPos ? "bg-amber-500/20 text-amber-300" : "bg-sky-500/20 text-sky-300"
+                      }`}>
+                        {selectedBooking.bookingSource || "Online App"}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-zinc-400">Admission:</span>
+                      <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase font-mono ${
+                        selectedBooking.isCheckedIn
+                          ? "bg-emerald-900 text-emerald-200 border border-emerald-500"
+                          : "bg-zinc-800 text-zinc-400"
+                      }`}>
+                        {selectedBooking.isCheckedIn ? "Checked In" : "Pending Gate Entry"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {!selectedBooking.isCheckedIn && (
+                    <button
+                      type="button"
+                      onClick={() => handleCheckInGuest(selectedBooking.id)}
+                      className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 text-black rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-md shadow-emerald-500/20 mt-2"
+                    >
+                      <UserCheck className="w-4 h-4" />
+                      <span>Admit & Clear Turnstile</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* 4. Booking Search & Show Roster Feed */}
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">
+                    Bookings for Show ({filteredBookings.length})
                   </span>
+                  <span className="text-[10px] text-zinc-500 font-mono">Click card to highlight seats</span>
+                </div>
+
+                {/* Search Bar */}
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    placeholder="Search by ref, customer, seat..."
+                    value={bookingSearchQuery}
+                    onChange={(e) => setBookingSearchQuery(e.target.value)}
+                    className="w-full bg-[#18181D] border border-white/10 rounded-xl pl-9 pr-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-gold"
+                  />
+                  {bookingSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setBookingSearchQuery("")}
+                      className="absolute right-2.5 top-2.5 text-zinc-500 hover:text-white"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Booking Cards Feed */}
+                <div className="space-y-2 max-h-72 overflow-y-auto pr-1 no-scrollbar pt-1">
+                  {filteredBookings.length === 0 ? (
+                    <p className="text-center py-8 text-zinc-500 text-xs">
+                      {bookingSearchQuery ? "No bookings match search." : "No bookings registered for this showtime yet."}
+                    </p>
+                  ) : (
+                    filteredBookings.map((b: any) => {
+                      const isSelected = selectedBooking?.id === b.id;
+                      return (
+                        <div
+                          key={b.id}
+                          onClick={() => {
+                            setSelectedBooking(b);
+                            // Also select first seat of booking
+                            if (Array.isArray(b.seats) && b.seats.length > 0) {
+                              const seatCode = b.seats[0];
+                              const found = layoutRows
+                                .flatMap(r => r.seats)
+                                .find(s => s.seatCode === seatCode);
+                              if (found) setSelectedSeat(found);
+                            }
+                          }}
+                          className={`p-3 rounded-xl border transition-all cursor-pointer flex flex-col gap-1 ${
+                            isSelected
+                              ? "bg-purple-900/30 border-purple-500 shadow-md shadow-purple-500/10"
+                              : "bg-[#18181D] border-white/5 hover:border-white/20"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono font-bold text-zinc-100">{b.bookingNumber}</span>
+                            <span className="font-mono font-bold text-gold">₹{b.totalAmount}</span>
+                          </div>
+
+                          <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                            <span className="truncate max-w-[140px] font-semibold text-zinc-300">{b.customerName}</span>
+                            <span className="font-mono text-purple-300 font-bold">
+                              {Array.isArray(b.seats) ? b.seats.join(", ") : b.seats}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between pt-1 border-t border-white/5 text-[9px] font-mono">
+                            <span className={b.isPos ? "text-amber-400 font-bold" : "text-sky-400 font-bold"}>
+                              {b.bookingSource || "Online"}
+                            </span>
+                            <span className={b.isCheckedIn ? "text-emerald-400 font-bold" : "text-zinc-500"}>
+                              {b.isCheckedIn ? "CHECKED-IN" : "CONFIRMED"}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
               </div>
 
-              {/* Data Privacy Notice */}
-              <div className="p-3 bg-white/[0.03] border border-white/5 rounded-xl space-y-1">
-                <div className="flex items-center gap-1.5 text-gold text-[10px] font-bold">
-                  <Shield className="w-3.5 h-3.5" />
-                  <span>Customer Privacy Protected</span>
-                </div>
-                <p className="text-[10px] text-text-muted leading-relaxed">
-                  Confidential payment credentials, full customer names, and passwords are never displayed in operational staff dashboards.
-                </p>
-              </div>
             </div>
-          ) : (
-            <div className="text-center py-12 text-text-muted space-y-2">
-              <Users className="w-8 h-8 text-white/20 mx-auto" />
-              <p className="text-xs">Click any seat on the auditorium map to inspect live verification details.</p>
+
+            {/* Panel Quick Actions Footer */}
+            <div className="p-4 border-t border-white/5 bg-[#0E0E12] space-y-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onNavigateTab ? onNavigateTab("pos-counter") : null}
+                className="w-full py-2.5 bg-gold hover:bg-gold-light text-black font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer border-0 shadow-md shadow-gold/20"
+              >
+                <Printer className="w-4 h-4" />
+                <span>Open POS Counter Terminal</span>
+              </button>
             </div>
-          )}
-        </div>
+
+          </aside>
+        )}
+
       </div>
+
     </div>
   );
 }

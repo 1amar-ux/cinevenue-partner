@@ -2,19 +2,15 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
   Bell,
-  CheckCircle2,
   Ticket,
   DollarSign,
   AlertTriangle,
   Info,
   Calendar,
-  Layers,
   Trash2,
-  Check,
-  X,
-  ExternalLink
+  X
 } from 'lucide-react';
-import { NotificationType, PartnerNotification } from '../../types';
+import { NotificationType } from '../../types';
 
 interface NotificationCenterProps {
   onNavigateTab?: (tab: string) => void;

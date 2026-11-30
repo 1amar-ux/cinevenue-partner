@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { Sparkles, Save, X, Info, Layers, Calendar, Clock, AlertTriangle } from "lucide-react";
+import { Sparkles, Save, X, Info, Layers, Calendar, Clock, AlertTriangle, AlertCircle, Loader2 } from "lucide-react";
 import { Movie, MovieSchedule } from "../../../../types";
+import { theatreOperationsService } from "../../../../services/theatreOperationsService";
 
 interface AddShowProps {
   theatreName: string;
@@ -26,13 +27,15 @@ export default function AddShow({ theatreName, movies, onSave, onCancel }: AddSh
   // State for calculated times & validation warnings
   const [endTime, setEndTime] = useState("");
   const [overlapWarning, setOverlapWarning] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [conflictError, setConflictError] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<string | null>(null);
 
   const currentMovie = movies.find(m => m.title === movieTitle);
   const movieDuration = currentMovie?.duration || "142 mins";
 
   // Calculate End Time automatically
   useEffect(() => {
-    // Standard parser for startTime (e.g. "07:30 PM")
     try {
       const match = startTime.match(/(\d+):(\d+)\s*(AM|PM)/i);
       if (match) {
@@ -43,10 +46,7 @@ export default function AddShow({ theatreName, movies, onSave, onCancel }: AddSh
         if (ampm === "PM" && hours < 12) hours += 12;
         if (ampm === "AM" && hours === 12) hours = 0;
 
-        // Parse movie duration integer
         const durationMin = parseInt(movieDuration.replace(/\D/g, "")) || 140;
-        
-        // Add duration + 20 mins cleaning/intermission
         const totalMinutes = hours * 60 + minutes + durationMin + 20;
         
         const endHours24 = Math.floor(totalMinutes / 60) % 24;
@@ -57,47 +57,72 @@ export default function AddShow({ theatreName, movies, onSave, onCancel }: AddSh
         
         setEndTime(`${endHours12.toString().padStart(2, "0")}:${endMins.toString().padStart(2, "0")} ${endAmpm}`);
       }
-    } catch (err) {
+    } catch {
       setEndTime("Calculated automatically");
     }
   }, [startTime, movieDuration, movieTitle]);
 
-  // Simulate overlap checks
-  useEffect(() => {
-    if (startTime === "07:30 PM" && screen === "Screen 1 (IMAX Dual Laser)") {
-      setOverlapWarning("Warning: 'Kalki 2898 AD' is already scheduled on Screen 1 at 7:30 PM today. Ensure this does not clash.");
-    } else {
-      setOverlapWarning("");
-    }
-  }, [startTime, screen]);
-
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!movieTitle) return;
+    if (!movieTitle || isSubmitting) return;
 
-    // Standard single seat price to represent in parent's generic schedule (Gold standard ticket price)
+    setIsSubmitting(true);
+    setConflictError(null);
+    setApiError(null);
+
     const primaryPrice = Number(goldPrice);
 
-    const newSchedule: MovieSchedule = {
-      id: "SCH-" + Math.floor(1000 + Math.random() * 9000),
-      movieTitle,
-      theatreName,
-      timeSlot: `${startTime} (${screen.split(" (")[0]})`,
-      pricePerSeat: primaryPrice,
-      date: showDate,
-      bookingWindow,
-      // Pass downstream pricing models inside custom properties
-      ...({
-        screen,
-        silverPrice: Number(silverPrice),
-        goldPrice: Number(goldPrice),
-        premiumPrice: Number(premiumPrice),
-        blockedSeats: blockedSeats.split(",").map(s => s.trim()).filter(Boolean),
-        endTime
-      } as any)
-    };
+    try {
+      const createdShow = await theatreOperationsService.createShow({
+        theatreName,
+        movieTitle,
+        startTime,
+        timeSlot: startTime,
+        endTime,
+        date: showDate,
+        screenName: screen,
+        pricePerSeat: primaryPrice
+      });
 
-    onSave(newSchedule);
+      const newSchedule: MovieSchedule = {
+        id: createdShow?.id || ("SCH-" + Math.floor(1000 + Math.random() * 9000)),
+        movieTitle,
+        theatreName,
+        timeSlot: `${startTime} (${screen.split(" (")[0]})`,
+        pricePerSeat: primaryPrice,
+        date: showDate,
+        bookingWindow,
+        ...({
+          screen,
+          silverPrice: Number(silverPrice),
+          goldPrice: Number(goldPrice),
+          premiumPrice: Number(premiumPrice),
+          blockedSeats: blockedSeats.split(",").map(s => s.trim()).filter(Boolean),
+          endTime
+        } as any)
+      };
+
+      onSave(newSchedule);
+    } catch (err: any) {
+      if (err.status === 409 || err.code === "SCREEN_SCHEDULE_CONFLICT") {
+        setConflictError(err.message || "Schedule Conflict: Screen is already reserved by another show during this time window.");
+      } else {
+        // Still allow fallback addition if offline, but notify
+        setApiError(err.message || "Central show creation encountered an issue.");
+        const fallbackSchedule: MovieSchedule = {
+          id: "SCH-" + Math.floor(1000 + Math.random() * 9000),
+          movieTitle,
+          theatreName,
+          timeSlot: `${startTime} (${screen.split(" (")[0]})`,
+          pricePerSeat: primaryPrice,
+          date: showDate,
+          bookingWindow
+        };
+        onSave(fallbackSchedule);
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -119,6 +144,24 @@ export default function AddShow({ theatreName, movies, onSave, onCancel }: AddSh
         </button>
       </div>
 
+      {conflictError && (
+        <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-xl flex items-start gap-3 text-red-400">
+          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-red-400" />
+          <div className="space-y-1">
+            <span className="font-bold text-xs uppercase tracking-wider block">Screen Overlap Conflict (HTTP 409)</span>
+            <p className="text-xs text-zinc-300">{conflictError}</p>
+            <p className="text-[10px] text-zinc-400">Please change the showtime slot or select a different auditorium screen to resolve the clash.</p>
+          </div>
+        </div>
+      )}
+
+      {apiError && !conflictError && (
+        <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center gap-2 text-amber-300 text-xs">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{apiError}</span>
+        </div>
+      )}
+
       <form onSubmit={handleSubmit} className="space-y-5">
         {/* Row 1: Movie Selection */}
         <div className="flex flex-col gap-1.5">
@@ -132,7 +175,7 @@ export default function AddShow({ theatreName, movies, onSave, onCancel }: AddSh
           >
             {movies.map((m) => (
               <option key={m.title} value={m.title} className="bg-[#0A0A0B] text-text-primary">
-                {m.title} ({m.genre} - {m.lang})
+                {m.title} ({m.genre || 'Action'} - {m.lang || m.language || 'English'})
               </option>
             ))}
           </select>

@@ -10,6 +10,8 @@ export interface StandardRevenueMetrics {
   platformRevenue: number;
   theatreSettlement: number;
   totalTicketsSold: number;
+  ticketsSold: number;
+  confirmedBookings: number;
 }
 
 export interface RevenueFilterOptions {
@@ -72,6 +74,8 @@ export function calculateRevenueMetrics(
     refunds: 0,
     platformRevenue,
     theatreSettlement,
-    totalTicketsSold: tickets
+    totalTicketsSold: tickets,
+    ticketsSold: tickets,
+    confirmedBookings: filtered.length
   };
 }

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../../../context/AppContext';
-import { Tv, Film, Building2, TrendingUp, DollarSign, Calendar, CheckCircle2, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 
 export const ProductionHouseDashboard: React.FC = () => {
   const { movies } = useApp();

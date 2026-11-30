@@ -14,14 +14,9 @@ import {
   Layers,
   ArrowUpDown,
   X,
-  Play,
-  Heart,
-  FileText,
-  AlertCircle,
-  ThumbsUp,
-  Inbox
+  Play
 } from "lucide-react";
-import { Movie } from "../../../../types";
+import { Movie, CastMember, CrewMember } from "../../../../types";
 import { formatRating } from "../../../../utils/ratingFormatter";
 
 interface MoviesProps {
@@ -96,22 +91,22 @@ export default function Movies({ movies }: MoviesProps) {
   }, [movieRequests]);
 
   // Extract distinct languages for filtering
-  const languages = ["All", ...Array.from(new Set(movies.map(m => m.lang)))];
+  const languages = ["All", ...Array.from(new Set(movies.map(m => m.lang || m.language || "English")))];
   const genres = ["All", "Action", "Drama", "Sci-Fi", "Comedy", "Thriller", "Horror", "Romance"];
 
   // Filter movies
   const filteredMovies = movies.filter((m) => {
     const matchesSearch =
       m.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      m.genre.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      m.lang.toLowerCase().includes(searchTerm.toLowerCase());
+      (m.genre || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (m.lang || m.language || "").toLowerCase().includes(searchTerm.toLowerCase());
     
     const matchesGenre =
       selectedGenre === "All" ||
-      m.genre.split(", ").includes(selectedGenre) ||
-      m.genre.includes(selectedGenre);
+      (m.genre && m.genre.split(", ").includes(selectedGenre)) ||
+      (m.genre && m.genre.includes(selectedGenre));
     
-    const matchesLanguage = selectedLanguage === "All" || m.lang === selectedLanguage;
+    const matchesLanguage = selectedLanguage === "All" || (m.lang || m.language) === selectedLanguage;
     
     // Simulate running vs upcoming status based on release dates
     const isUpcoming = m.title.includes("Upcoming") || m.title.includes("Stree") || m.title.includes("Devara");
@@ -349,7 +344,7 @@ export default function Movies({ movies }: MoviesProps) {
                       </h3>
                       <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-text-muted font-mono pt-1">
                         <span className="flex items-center gap-1"><Clock className="w-3 h-3 text-gold" /> {m.duration || "142 min"}</span>
-                        <span className="flex items-center gap-1"><Globe className="w-3 h-3 text-gold" /> {m.lang}</span>
+                        <span className="flex items-center gap-1"><Globe className="w-3 h-3 text-gold" /> {m.lang || m.language || "English"}</span>
                       </div>
                     </div>
 
@@ -580,7 +575,7 @@ export default function Movies({ movies }: MoviesProps) {
                   <h3 className="text-xl font-bold text-white font-display tracking-wide">{selectedMovie.title}</h3>
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-text-secondary text-[11px] font-mono">
                     <span>Genre: <strong className="text-white">{selectedMovie.genre}</strong></span>
-                    <span>Language: <strong className="text-white">{selectedMovie.lang}</strong></span>
+                    <span>Language: <strong className="text-white">{selectedMovie.lang || selectedMovie.language || "English"}</strong></span>
                     <span>Duration: <strong className="text-gold">{selectedMovie.duration || "142 mins"}</strong></span>
                   </div>
                 </div>
@@ -619,7 +614,7 @@ export default function Movies({ movies }: MoviesProps) {
                       Starring Cast ({selectedMovie.castMembers.length})
                     </h4>
                     <div className="flex gap-2.5 overflow-x-auto pb-2 scrollbar-none">
-                      {selectedMovie.castMembers.map((actor, idx) => (
+                      {selectedMovie.castMembers.map((actor: CastMember, idx: number) => (
                         <div key={idx} className="flex flex-col items-center shrink-0 w-16 text-center">
                           <img
                             src={actor.image || "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=300&q=80"}
@@ -643,7 +638,7 @@ export default function Movies({ movies }: MoviesProps) {
                       Key Crew & Filmmakers
                     </h4>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {selectedMovie.crewMembers.slice(0, 6).map((crew, idx) => (
+                      {selectedMovie.crewMembers.slice(0, 6).map((crew: CrewMember, idx: number) => (
                         <div key={idx} className="flex items-center gap-2 bg-white/[0.02] border border-white/5 p-1.5 rounded-lg">
                           <img
                             src={crew.image || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=300&q=80"}

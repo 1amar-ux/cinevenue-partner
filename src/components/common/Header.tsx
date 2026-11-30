@@ -32,7 +32,8 @@ export const Header: React.FC = () => {
     switchPresetAccount,
     viewMode,
     setViewMode,
-    logout
+    logout,
+    triggerBrandIntro
   } = useApp();
 
   const [isRoleMenuOpen, setIsRoleMenuOpen] = useState(false);
@@ -124,8 +125,12 @@ export const Header: React.FC = () => {
       <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
 
         {/* Zone 1: Brand Wordmark (CineVenue Logo & Gold Crown Emblem) */}
-        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-amber-400 via-amber-500 to-amber-700 p-0.5 shadow-lg shadow-amber-500/20 flex items-center justify-center shrink-0">
+        <div
+          onClick={triggerBrandIntro}
+          className="flex items-center gap-2.5 sm:gap-3 shrink-0 cursor-pointer group transition-transform active:scale-95"
+          title="Replay CineVenue Brand Intro"
+        >
+          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-amber-400 via-amber-500 to-amber-700 p-0.5 shadow-lg shadow-amber-500/20 flex items-center justify-center shrink-0 group-hover:shadow-amber-500/40 transition-shadow">
             <div className="w-full h-full bg-zinc-950 rounded-[10px] flex items-center justify-center">
               <Film className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400" />
             </div>

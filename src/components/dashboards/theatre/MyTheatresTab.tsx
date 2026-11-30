@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../../../context/AppContext';
-import { MapPin, Building2, Plus, Phone, CheckCircle2, Film } from 'lucide-react';
+import { MapPin, Building2, Plus } from 'lucide-react';
 
 export const MyTheatresTab: React.FC = () => {
   const { locations, currentPartner, addTheatreLocation, setActiveLocationId, activeLocationId } = useApp();

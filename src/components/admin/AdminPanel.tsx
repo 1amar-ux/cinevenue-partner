@@ -20,12 +20,7 @@ import {
   ExternalLink,
   LogOut,
   HelpCircle,
-  Download,
-  Check,
-  Building,
-  Calendar,
-  Layers,
-  Sparkles
+  Check
 } from 'lucide-react';
 import { PartnerBusiness, ApprovalStatus, PartnerCategory, PartnerDocument } from '../../types';
 

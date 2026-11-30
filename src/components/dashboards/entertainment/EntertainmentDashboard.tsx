@@ -1,6 +1,4 @@
 import React from 'react';
-import { useApp } from '../../../context/AppContext';
-import { Sparkles, Ticket, Users, QrCode, TrendingUp, CheckCircle2, Clock } from 'lucide-react';
 
 export const EntertainmentDashboard: React.FC = () => {
   const passes = [

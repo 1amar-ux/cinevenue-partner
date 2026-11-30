@@ -6,7 +6,6 @@ import {
   Mail,
   CheckCircle2,
   AlertCircle,
-  Trash2,
   Calendar,
   X,
   Phone,
@@ -14,12 +13,9 @@ import {
   Film,
   Download,
   Printer,
-  Send,
   ArrowUpDown,
-  TrendingDown,
   Clock,
   ShieldCheck,
-  Percent,
   RefreshCw,
   AlertTriangle
 } from "lucide-react";

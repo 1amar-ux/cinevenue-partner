@@ -120,15 +120,61 @@ export interface TheatreLocation {
   status: 'ACTIVE' | 'MAINTENANCE';
 }
 
+export interface CastMember {
+  name: string;
+  role?: string;
+  image?: string;
+  character?: string;
+}
+
+export interface CrewMember {
+  name: string;
+  role?: string;
+  image?: string;
+}
+
 export interface Movie {
-  id: string;
+  id?: string | number;
+  _id?: string | number;
   title: string;
-  poster: string;
-  duration: string;
-  genre: string;
-  language: string;
-  certificate: string;
-  rating: number;
+  genre?: string;
+  lang?: string;
+  rating?: string | number;
+  votes?: string | number;
+  img?: string;
+  langKey?: string;
+  formats?: string[];
+  actors?: string[];
+  trailerUrl?: string;
+  trailer?: string;
+  releaseYear?: number | string;
+  duration?: string;
+  certificate?: string;
+  certification?: string;
+  additionalLanguages?: string[];
+  distributor?: string;
+  isActive?: boolean;
+  description?: string;
+  language?: string;
+  releaseDate?: string;
+  releaseTime?: string;
+  bookingOpenAt?: string;
+  bookingCloseAt?: string;
+  releaseWindowEndAt?: string;
+  releaseStatus?: string;
+  advanceBookingEnabled?: boolean;
+  videos?: any[];
+  poster?: string;
+  banner?: string;
+  cast?: (string | CastMember)[];
+  castMembers?: CastMember[];
+  crewMembers?: CrewMember[];
+  crew?: CrewMember[];
+  director?: string;
+  isSpotlight?: boolean;
+  status?: string;
+  reviews?: any[];
+  offers?: any[];
 }
 
 export interface Show {
@@ -168,15 +214,22 @@ export interface Booking {
   totalPrice?: number;
   customerName?: string;
   userName?: string;
+  userId?: string;
   customerPhone?: string;
   mobileNumber?: string;
+  userPhone?: string;
   userEmail?: string;
   paymentMethod?: any;
-  status: any;
+  paymentStatus?: string;
+  status?: any;
   date?: string;
+  bookingDate?: string;
   bookedAt?: string;
   scannedAt?: string;
   scannedBy?: string;
+  qrCodeData?: string;
+  qrCode?: string;
+  qrToken?: string;
 }
 
 export interface Employee {

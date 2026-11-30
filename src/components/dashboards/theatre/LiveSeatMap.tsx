@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { useApp } from '../../../context/AppContext';
-import { Clock, ShieldAlert, Lock, RefreshCw, Ticket, CheckCircle2 } from 'lucide-react';
 
 export const LiveSeatMap: React.FC = () => {
   const { shows, blockedSeats, toggleSeatBlock, activeLocationId } = useApp();

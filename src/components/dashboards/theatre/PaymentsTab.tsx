@@ -1,6 +1,6 @@
 import React from 'react';
 import { useApp } from '../../../context/AppContext';
-import { CreditCard, DollarSign, ArrowUpRight, CheckCircle2, Clock, Landmark } from 'lucide-react';
+import { CheckCircle2, Clock } from 'lucide-react';
 
 export const PaymentsTab: React.FC = () => {
   const { settlements, currentPartner } = useApp();

@@ -2,26 +2,22 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
   Clock,
-  AlertTriangle,
   XCircle,
   Lock,
   RefreshCw,
   FileCheck,
   ShieldAlert,
-  ChevronRight,
   Upload,
   CheckCircle2,
-  Building2,
   FileText,
   PhoneCall,
   LogOut,
   HelpCircle,
   ArrowLeft
 } from 'lucide-react';
-import { ApprovalStatus } from '../../types';
 
 export const StatusBanner: React.FC = () => {
-  const { currentPartner, updatePartnerStatus, switchPresetAccount, logout, resubmitPartnerInfo } = useApp();
+  const { currentPartner, switchPresetAccount, logout, resubmitPartnerInfo } = useApp();
   const [isResubmitting, setIsResubmitting] = useState(false);
   const [additionalNotes, setAdditionalNotes] = useState('');
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);

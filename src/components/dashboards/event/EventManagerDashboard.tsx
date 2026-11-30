@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { X, CalendarRange, PlusCircle, Trash2, MapPin, DollarSign, Users, Ticket, Copy, Check, LayoutDashboard, Landmark, Sparkles, ArrowLeft, Clock, Activity, FileText, Settings, Plus, Percent, LifeBuoy } from "lucide-react";
+import { X, CalendarRange, PlusCircle, Trash2, MapPin, DollarSign, Users, Ticket, Copy, Check, LayoutDashboard, Landmark, Sparkles, ArrowLeft, Clock, Settings, Plus, Percent, LifeBuoy } from "lucide-react";
 import { Event, EventOrganizer, EventRegistration, EventCategory } from "../../../types";
 import ThemeToggle from "../../common/ThemeToggle";
 import { PartnerSupportCentre } from "../../support/PartnerSupportCentre";

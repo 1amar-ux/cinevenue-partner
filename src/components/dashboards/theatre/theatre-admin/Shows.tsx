@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { CalendarRange, Plus, Trash2, Film, Clock, Landmark, Sparkles, Check } from "lucide-react";
+import { CalendarRange, Plus, Trash2, Film, Clock } from "lucide-react";
 import { Movie, MovieSchedule } from "../../../../types";
 import AddShow from "./AddShow";
 

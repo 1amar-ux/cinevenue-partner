@@ -1,9 +1,9 @@
 // CineVenue API Client for Partner App
 
-const API_BASE = typeof window !== 'undefined' &&
+const API_BASE = import.meta.env.VITE_API_URL || (typeof window !== 'undefined' &&
   (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
-    ? 'http://localhost:3000'
-    : '';
+  ? 'http://localhost:3000'
+  : '');
 
 function getAuthHeader(): Record<string, string> {
   const token = typeof window !== 'undefined'

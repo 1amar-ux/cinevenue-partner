@@ -2,8 +2,6 @@ import React, { useState, useEffect } from "react";
 import {
   Settings as SettingsIcon,
   Save,
-  Lock,
-  Bell,
   Landmark,
   FileSpreadsheet,
   Wallet,
@@ -12,18 +10,14 @@ import {
   Building2,
   Trash2,
   Plus,
-  CheckCircle,
   AlertCircle,
   Eye,
   EyeOff,
   Sparkles,
   Camera,
-  RotateCcw,
   RefreshCw,
   Send,
   CreditCard,
-  Tv,
-  Check,
   CheckCircle2
 } from "lucide-react";
 import { Theatre } from "../../../../types";

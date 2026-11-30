@@ -14,20 +14,16 @@ import {
   Lock,
   Layers,
   Film,
-  Calendar,
-  DollarSign,
-  Ticket,
-  QrCode,
   Check,
   Activity,
   Cpu,
   Eye,
   EyeOff,
   Sparkles,
-  HelpCircle,
-  Radio,
   Sliders,
-  Maximize2
+  Calendar,
+  DollarSign,
+  Radio
 } from "lucide-react";
 import { Theatre } from "../../../../types";
 

@@ -13,7 +13,7 @@ export const QRScannerSimulator: React.FC = () => {
     booking?: Booking;
   } | null>(null);
 
-  const sampleTicketCodes = bookings.map(b => b.ticketCode);
+  const sampleTicketCodes = bookings.map(b => b.ticketCode || b.id).filter((c): c is string => Boolean(c));
 
   const handleSimulateScan = (codeToScan: string) => {
     const res = scanAndCheckInTicket(codeToScan);

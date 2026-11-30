@@ -13,13 +13,12 @@ import {
   Building,
   CreditCard,
   FileText,
-  UserCheck,
   ArrowLeft
 } from 'lucide-react';
 import { PartnerCategory } from '../../types';
 
 export const RegistrationWizard: React.FC = () => {
-  const { registerPartner, switchPresetAccount, logout } = useApp();
+  const { registerPartner, logout } = useApp();
 
   const [selectedCategory, setSelectedCategory] = useState<PartnerCategory | null>(null);
   const [step, setStep] = useState<'CATEGORY_SELECT' | 'FORM'>('CATEGORY_SELECT');

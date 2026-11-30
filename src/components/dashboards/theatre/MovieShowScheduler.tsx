@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../../../context/AppContext';
-import { Film, Calendar, Clock, Plus, Ticket, CheckCircle2 } from 'lucide-react';
-import { Show } from '../../../types';
+import { Film, Calendar, Clock, Plus } from 'lucide-react';
 
 export const MovieShowScheduler: React.FC = () => {
   const { movies, screens, shows, createShow, activeLocationId } = useApp();
@@ -31,9 +30,9 @@ export const MovieShowScheduler: React.FC = () => {
       locationId: activeLocationId || 'LOC-PUNE-01',
       screenId: targetScreen.id,
       screenName: targetScreen.name,
-      movieId: targetMovie.id,
+      movieId: String(targetMovie.id || targetMovie._id || ''),
       movieTitle: targetMovie.title,
-      moviePoster: targetMovie.poster,
+      moviePoster: targetMovie.poster || targetMovie.img || '',
       date: showDate,
       time: showTime,
       prices: {

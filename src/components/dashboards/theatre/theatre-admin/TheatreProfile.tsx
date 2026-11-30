@@ -18,9 +18,7 @@ import {
   Lock,
   DollarSign,
   Ban,
-  RefreshCw,
-  Eye,
-  EyeOff
+  RefreshCw
 } from "lucide-react";
 import { Theatre, TheatreBankAccount, BankVerificationStatus, TheatreSettlementRecord } from "../../../../types";
 import { isValidIFSC, isValidPAN, isValidGSTIN } from "../../../../utils/bankValidation";

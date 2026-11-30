@@ -8,11 +8,7 @@ import {
   Lock,
   Phone,
   Mail,
-  UserCheck,
-  AlertTriangle,
-  Sliders,
-  Trash2,
-  ChevronRight
+  UserCheck
 } from 'lucide-react';
 import { UserRole, Permission } from '../../../types';
 

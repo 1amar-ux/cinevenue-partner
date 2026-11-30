@@ -14,4 +14,7 @@ coverage/
 .packages
 .pub-cache/
 .pub/
+local.properties
+*.jks
+*.keystore
 

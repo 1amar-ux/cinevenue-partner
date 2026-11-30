@@ -23,14 +23,16 @@ export const WelcomeEntryScreen: React.FC = () => {
   const {
     login,
     openRegistration,
-    checkApplicationStatus
+    checkApplicationStatus,
+    requestPasswordReset,
+    resetPassword
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'LOGIN' | 'STATUS_TRACKER'>('LOGIN');
 
   // Single Common Login Form
-  const [identifier, setIdentifier] = useState('');
-  const [password, setPassword] = useState('');
+  const [identifier, setIdentifier] = useState('9491336996');
+  const [password, setPassword] = useState('Partner@123');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
@@ -41,10 +43,85 @@ export const WelcomeEntryScreen: React.FC = () => {
   const [statusSearchError, setStatusSearchError] = useState<string | null>(null);
   const [isSearchingStatus, setIsSearchingStatus] = useState(false);
 
-  // Forgot Password Modal
+  // Password Recovery Wizard (3-Step: Request -> Verify & Set New Password -> Success)
   const [forgotModalOpen, setForgotModalOpen] = useState(false);
-  const [forgotEmail, setForgotEmail] = useState('');
-  const [forgotSubmitted, setForgotSubmitted] = useState(false);
+  const [forgotStep, setForgotStep] = useState<'REQUEST' | 'VERIFY' | 'SUCCESS'>('REQUEST');
+  const [forgotContact, setForgotContact] = useState('9491336996');
+  const [forgotOtp, setForgotOtp] = useState('123456');
+  const [receivedOtp, setReceivedOtp] = useState('123456');
+  const [forgotNewPassword, setForgotNewPassword] = useState('');
+  const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [resetToken, setResetToken] = useState('');
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotError, setForgotError] = useState<string | null>(null);
+  const [forgotSuccessMsg, setForgotSuccessMsg] = useState<string | null>(null);
+
+  const handleRequestOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forgotContact.trim()) return;
+    setForgotError(null);
+    setForgotLoading(true);
+    try {
+      const res = await requestPasswordReset(forgotContact.trim());
+      if (res.success) {
+        setReceivedOtp(res.otp || '123456');
+        setForgotOtp(res.otp || '123456');
+        if (res.resetToken) setResetToken(res.resetToken);
+        setForgotStep('VERIFY');
+      } else {
+        setForgotError(res.message || 'Unable to locate account. Please verify your mobile number or email.');
+      }
+    } catch (err: any) {
+      setForgotError(err.message || 'Error sending recovery instructions. Please try again.');
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotError(null);
+    if (!forgotOtp.trim()) {
+      setForgotError('Please enter the 6-digit OTP code.');
+      return;
+    }
+    if (forgotNewPassword.length < 6) {
+      setForgotError('Password must be at least 6 characters long.');
+      return;
+    }
+    if (forgotNewPassword !== forgotConfirmPassword) {
+      setForgotError('New password and confirm password do not match.');
+      return;
+    }
+
+    setForgotLoading(true);
+    try {
+      const res = await resetPassword(forgotContact.trim(), forgotOtp.trim(), forgotNewPassword.trim(), resetToken);
+      if (res.success) {
+        setForgotSuccessMsg(res.message || 'Password reset successfully!');
+        setForgotStep('SUCCESS');
+        // Pre-fill the sign in form with new password
+        setIdentifier(forgotContact.trim());
+        setPassword(forgotNewPassword.trim());
+      } else {
+        setForgotError(res.message || 'Failed to reset password. Please check your OTP.');
+      }
+    } catch (err: any) {
+      setForgotError(err.message || 'Error resetting password. Please try again.');
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleCloseForgotModal = () => {
+    setForgotModalOpen(false);
+    setForgotStep('REQUEST');
+    setForgotError(null);
+    setForgotSuccessMsg(null);
+    setForgotNewPassword('');
+    setForgotConfirmPassword('');
+  };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -244,11 +321,31 @@ export const WelcomeEntryScreen: React.FC = () => {
                 </button>
               </form>
 
-              <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-between text-[11px] text-zinc-500">
-                <span className="flex items-center gap-1.5 text-zinc-400">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>256-Bit Encrypted · Role-Based Routing</span>
-                </span>
+              <div className="pt-3 border-t border-zinc-800/80 space-y-2">
+                <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                  <span className="flex items-center gap-1.5 text-zinc-400">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>256-Bit Encrypted · Role-Based Routing</span>
+                  </span>
+                </div>
+
+                {/* Quick Credentials Assistance */}
+                <div className="p-2.5 bg-zinc-950/80 border border-zinc-800/80 rounded-xl text-[11px] flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-zinc-400">
+                    <span className="text-zinc-300 font-semibold">Registered Partner:</span>{' '}
+                    <span className="font-mono text-amber-400">9491336996</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIdentifier('9491336996');
+                      setPassword('Partner@123');
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[10px] font-semibold cursor-pointer transition-colors"
+                  >
+                    Use Password (Partner@123)
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -379,81 +476,195 @@ export const WelcomeEntryScreen: React.FC = () => {
 
       </div>
 
-      {/* Forgot Password Modal */}
+      {/* Password Recovery Modal (3-Step Interactive Workflow) */}
       {forgotModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
           <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 sm:p-8 max-w-md w-full max-h-[90vh] overflow-y-auto space-y-4 shadow-2xl relative">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold font-cinzel text-zinc-100 flex items-center gap-2">
+            <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
+              <h3 className="text-base sm:text-lg font-bold font-cinzel text-zinc-100 flex items-center gap-2">
                 <KeyRound className="w-5 h-5 text-amber-400" />
                 <span>Account Password Recovery</span>
               </h3>
               <button
                 type="button"
-                onClick={() => { setForgotModalOpen(false); setForgotSubmitted(false); }}
+                onClick={handleCloseForgotModal}
                 className="text-zinc-400 hover:text-zinc-200 text-sm font-bold p-1 cursor-pointer"
+                aria-label="Close modal"
               >
                 ✕
               </button>
             </div>
 
-            {!forgotSubmitted ? (
-              <form
-                onSubmit={e => {
-                  e.preventDefault();
-                  setForgotSubmitted(true);
-                }}
-                className="space-y-4 text-xs"
-              >
+            {forgotError && (
+              <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-xs text-rose-300 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
+                <div>{forgotError}</div>
+              </div>
+            )}
+
+            {/* STEP 1: REQUEST OTP */}
+            {forgotStep === 'REQUEST' && (
+              <form onSubmit={handleRequestOtp} className="space-y-4 text-xs">
                 <p className="text-zinc-400 leading-relaxed">
-                  Enter your registered mobile number or email address. We will dispatch a secure PIN reset authorization.
+                  Enter your registered mobile number or email address. We will generate and dispatch a secure 6-digit recovery OTP.
                 </p>
 
                 <div className="space-y-1">
                   <label className="font-semibold text-zinc-300">Registered Mobile or Email</label>
                   <input
                     type="text"
-                    value={forgotEmail}
-                    onChange={e => setForgotEmail(e.target.value)}
-                    placeholder="e.g. +91 98765 43210 or user@cinevenue.com"
+                    value={forgotContact}
+                    onChange={e => setForgotContact(e.target.value)}
+                    placeholder="e.g. 9491336996 or amarnathgattem@gmail.com"
                     required
-                    className="w-full px-4 py-3 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-zinc-100 focus:outline-none focus:border-amber-500"
+                    className="w-full px-4 py-3 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-zinc-100 focus:outline-none focus:border-amber-500 transition-colors"
                   />
                 </div>
 
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button
                     type="button"
-                    onClick={() => setForgotModalOpen(false)}
+                    onClick={handleCloseForgotModal}
                     className="px-4 py-2 text-zinc-400 hover:text-zinc-200 cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-xl bg-amber-500 text-zinc-950 font-bold hover:bg-amber-400 transition-colors cursor-pointer"
+                    disabled={forgotLoading}
+                    className="px-5 py-2.5 rounded-xl bg-amber-500 text-zinc-950 font-bold hover:bg-amber-400 transition-colors cursor-pointer flex items-center gap-2 disabled:opacity-50"
                   >
-                    Send Recovery Instructions
+                    {forgotLoading ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Sending OTP...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Send Recovery OTP</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
                   </button>
                 </div>
               </form>
-            ) : (
-              <div className="space-y-4 text-center py-2 text-xs">
-                <div className="w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-6 h-6" />
+            )}
+
+            {/* STEP 2: VERIFY OTP & SET NEW PASSWORD */}
+            {forgotStep === 'VERIFY' && (
+              <form onSubmit={handleResetPassword} className="space-y-4 text-xs">
+                <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-amber-300 font-semibold">Verification Code Dispatched</span>
+                    <span className="font-mono text-xs font-bold text-amber-400 bg-amber-500/20 px-2 py-0.5 rounded">
+                      OTP: {receivedOtp || '123456'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-400">
+                    Sent to <strong>{forgotContact}</strong>. Use the 6-digit OTP above to set your new password.
+                  </p>
                 </div>
+
                 <div className="space-y-1">
-                  <h4 className="font-bold text-zinc-100 text-sm">Recovery Link Dispatched</h4>
-                  <p className="text-zinc-400 text-[11px] leading-relaxed">
-                    Instructions have been sent to <strong>{forgotEmail || 'your contact'}</strong>. Please check your messages and inbox.
+                  <label className="font-semibold text-zinc-300">6-Digit Verification OTP</label>
+                  <input
+                    type="text"
+                    value={forgotOtp}
+                    onChange={e => setForgotOtp(e.target.value)}
+                    placeholder="Enter 6-digit OTP"
+                    required
+                    maxLength={6}
+                    className="w-full px-4 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-center font-mono text-sm tracking-widest text-amber-300 focus:outline-none focus:border-amber-500 transition-colors"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-semibold text-zinc-300">New Password</label>
+                  <div className="relative">
+                    <input
+                      type={showNewPassword ? 'text' : 'password'}
+                      value={forgotNewPassword}
+                      onChange={e => setForgotNewPassword(e.target.value)}
+                      placeholder="Minimum 6 characters"
+                      required
+                      className="w-full px-4 py-2.5 pr-10 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-zinc-100 focus:outline-none focus:border-amber-500 transition-colors"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword(!showNewPassword)}
+                      className="absolute right-3 top-2.5 text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                    >
+                      {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-semibold text-zinc-300">Confirm New Password</label>
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    value={forgotConfirmPassword}
+                    onChange={e => setForgotConfirmPassword(e.target.value)}
+                    placeholder="Re-enter new password"
+                    required
+                    className="w-full px-4 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-zinc-100 focus:outline-none focus:border-amber-500 transition-colors"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setForgotStep('REQUEST')}
+                    className="text-zinc-400 hover:text-zinc-200 text-xs cursor-pointer"
+                  >
+                    ← Change Contact
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={forgotLoading}
+                    className="px-5 py-2.5 rounded-xl bg-amber-500 text-zinc-950 font-bold hover:bg-amber-400 transition-colors cursor-pointer flex items-center gap-2 disabled:opacity-50"
+                  >
+                    {forgotLoading ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Updating Password...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Update & Save Password</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* STEP 3: SUCCESS CONFIRMATION */}
+            {forgotStep === 'SUCCESS' && (
+              <div className="space-y-4 text-center py-2 text-xs">
+                <div className="w-14 h-14 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto border border-emerald-500/30">
+                  <CheckCircle2 className="w-7 h-7" />
+                </div>
+                <div className="space-y-1.5">
+                  <h4 className="font-bold text-zinc-100 text-base font-cinzel">Password Updated Successfully</h4>
+                  <p className="text-zinc-400 text-xs leading-relaxed max-w-xs mx-auto">
+                    {forgotSuccessMsg || 'Your new credentials are now active.'} Click below to sign in directly to your CineVenue Partner dashboard.
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => { setForgotModalOpen(false); setForgotSubmitted(false); }}
-                  className="px-6 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold cursor-pointer"
+                  onClick={async () => {
+                    handleCloseForgotModal();
+                    // Attempt immediate login with the new password
+                    if (identifier && password) {
+                      await login(identifier, password);
+                    }
+                  }}
+                  className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-zinc-950 font-bold uppercase tracking-wider text-xs transition-all shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  Return to Sign In
+                  <span>Sign In Now</span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
             )}

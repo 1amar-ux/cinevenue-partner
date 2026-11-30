@@ -1,6 +1,4 @@
 import React from 'react';
-import { useApp } from '../../../context/AppContext';
-import { Building2, Calendar, Users, DollarSign, CheckCircle2, Clock } from 'lucide-react';
 
 export const EventMgmtDashboard: React.FC = () => {
   const projects = [

@@ -1,0 +1,219 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* =========================================================================
+   1. GLOBAL RESPONSIVE RESET & SAFE AREA INSETS (Android & iOS)
+   ========================================================================= */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overflow-x: hidden;
+  max-width: 100vw;
+  scroll-behavior: smooth;
+}
+
+body {
+  overflow-x: hidden;
+  max-width: 100vw;
+  min-height: 100vh;
+  min-height: 100dvh;
+  font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Safe Area Inset Helpers */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.pl-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+.pr-safe {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+.top-safe {
+  top: env(safe-area-inset-top, 0px);
+}
+.bottom-safe {
+  bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Momentum scrolling for iOS & Android */
+.overflow-x-auto, .overflow-y-auto, main, div {
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Prevent unwanted horizontal overflow */
+p, h1, h2, h3, h4, h5, h6, span, div, a {
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+/* Prevent iOS Auto-Zoom on form inputs (Requires >= 16px font-size) */
+@media screen and (max-width: 768px) {
+  input[type="text"],
+  input[type="password"],
+  input[type="email"],
+  input[type="tel"],
+  input[type="number"],
+  input[type="search"],
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Responsive Fluid Typography */
+.text-fluid-title {
+  font-size: clamp(1.25rem, 4vw, 2.25rem);
+  line-height: 1.2;
+}
+
+.text-fluid-h2 {
+  font-size: clamp(1.1rem, 3vw, 1.5rem);
+}
+
+.text-fluid-body {
+  font-size: clamp(0.75rem, 1.5vw, 0.875rem);
+}
+
+.font-cinzel {
+  font-family: 'Cinzel', serif;
+}
+
+/* Custom scrollbars for dark gold theme */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: #09090b;
+}
+::-webkit-scrollbar-thumb {
+  background: #27272a;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #ca8a04;
+}
+
+/* Hide scrollbar utility */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+
+/* Gold & Theatre Theme Variables & Helpers */
+.text-gold { color: #d4af37; }
+.bg-gold { background-color: #d4af37; }
+.border-gold { border-color: #d4af37; }
+.text-gold-light { color: #f3e5ab; }
+.bg-gold-light { background-color: #f3e5ab; }
+.hover\:text-gold:hover { color: #d4af37; }
+.text-text-primary { color: #f4f4f5; }
+.text-text-secondary { color: #a1a1aa; }
+.text-text-muted { color: #71717a; }
+.font-display { font-family: 'Cinzel', serif; }
+
+/* =========================================================================
+   CINEMATIC BRAND INTRO KEYFRAMES & ANIMATIONS
+   ========================================================================= */
+@keyframes goldGlowPulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.98);
+    filter: drop-shadow(0 0 25px rgba(212, 175, 55, 0.4));
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.02);
+    filter: drop-shadow(0 0 45px rgba(212, 175, 55, 0.65)) drop-shadow(0 0 80px rgba(212, 175, 55, 0.25));
+  }
+}
+
+@keyframes floatParticle {
+  0% {
+    transform: translateY(0px) translateX(0px) scale(0.8);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.7;
+  }
+  80% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translateY(-80px) translateX(15px) scale(1.1);
+    opacity: 0;
+  }
+}
+
+@keyframes goldShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.animate-gold-glow {
+  animation: goldGlowPulse 2.4s ease-in-out infinite;
+}
+
+.animate-gold-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 230, 150, 0.8) 0%,
+    rgba(255, 255, 255, 1) 50%,
+    rgba(255, 230, 150, 0.8) 100%
+  );
+  background-size: 200% auto;
+  color: transparent;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: goldShimmer 2.2s linear infinite;
+}
+
+@keyframes shineSweep {
+  0% {
+    transform: translateX(-160%) rotate(25deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.75;
+  }
+  80% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateX(160%) rotate(25deg);
+    opacity: 0;
+  }
+}
+
+.animate-shine-sweep {
+  animation: shineSweep 1.4s ease-in-out;
+}

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Sparkles, Plus, Trash2, Check, Tag, Info } from "lucide-react";
+import { Sparkles, Plus, Trash2, Check, Tag } from "lucide-react";
 
 export interface PromoCoupon {
   code: string;

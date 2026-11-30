@@ -18,7 +18,21 @@
     "jsx": "react-jsx",
     "paths": {
       "@/*": [
+        "./src/*",
+        "./frontend/src/*",
         "./*"
+      ],
+      "@frontend/*": [
+        "./frontend/src/*"
+      ],
+      "@backend/*": [
+        "./backend/src/*"
+      ],
+      "@shared/*": [
+        "./shared/*"
+      ],
+      "@infrastructure/*": [
+        "./infrastructure/*"
       ]
     },
     "allowImportingTsExtensions": true,
