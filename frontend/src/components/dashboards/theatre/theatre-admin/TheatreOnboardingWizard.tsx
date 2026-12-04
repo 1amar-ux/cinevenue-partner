@@ -249,9 +249,9 @@ export default function TheatreOnboardingWizard({
     testBookingState.step4Cancel === "passed";
 
   return (
-    <div className="bg-[#0e0e11] text-white rounded-2xl border border-white/10 shadow-2xl overflow-hidden max-w-6xl mx-auto my-4 flex flex-col min-h-[750px]">
+    <div className="bg-[#0e0e11] text-white rounded-2xl border border-white/10 shadow-2xl overflow-hidden max-w-6xl mx-auto my-2 sm:my-4 flex flex-col min-h-[480px]">
       {/* Header Bar */}
-      <div className="px-6 py-5 border-b border-white/10 bg-gradient-to-r from-black/60 via-[#18181f] to-black/60 flex flex-wrap items-center justify-between gap-4">
+      <div className="px-4 sm:px-6 py-4 sm:py-5 border-b border-white/10 bg-gradient-to-r from-black/60 via-[#18181f] to-black/60 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-gold/20 border border-gold/40 flex items-center justify-center text-gold shadow-lg shadow-gold/10">
             <Cpu className="w-5 h-5" />
@@ -280,8 +280,8 @@ export default function TheatreOnboardingWizard({
       </div>
 
       {/* 5-Step Stepper Navigation */}
-      <div className="bg-black/40 px-6 py-3.5 border-b border-white/10 overflow-x-auto">
-        <div className="flex items-center justify-between min-w-[700px]">
+      <div className="bg-black/40 px-3 sm:px-6 py-3 border-b border-white/10 overflow-x-auto no-scrollbar">
+        <div className="flex items-center justify-between min-w-[560px] gap-2">
           {[
             { num: 1, title: "Theatre Details", icon: Building2 },
             { num: 2, title: "POS Integration", icon: Server },

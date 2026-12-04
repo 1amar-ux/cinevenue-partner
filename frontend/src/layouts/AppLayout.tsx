@@ -1,5 +1,7 @@
 import React from 'react';
+import { WifiOff } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useMobileBridge } from '../hooks/useMobileBridge';
 import { Header } from '../components/common/Header';
 import { BottomNav } from '../components/common/BottomNav';
 import { DeviceFrame } from '../components/common/DeviceFrame';
@@ -17,6 +19,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   children
 }) => {
   const { userSession, currentPartner, showBrandIntro, setShowBrandIntro } = useApp();
+  const { isOnline } = useMobileBridge();
 
   const isNavActive =
     userSession.type !== 'WELCOME' &&
@@ -32,8 +35,15 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
         <BrandIntro onComplete={() => setShowBrandIntro(false)} />
       )}
 
+      {!isOnline && (
+        <div className="fixed top-0 left-0 right-0 z-[120] pt-safe bg-rose-950/95 border-b border-rose-500/40 text-rose-200 px-3 py-2 text-xs font-semibold flex items-center justify-center gap-2 shadow-lg">
+          <WifiOff className="w-4 h-4 text-rose-400 shrink-0" />
+          <span>Offline mode detected. Reconnect to sync live bookings and seat inventory.</span>
+        </div>
+      )}
+
       <DeviceFrame>
-        <div className={`min-h-screen bg-zinc-950 text-zinc-100 flex flex-col ${isNavActive ? 'pb-24' : 'pb-6'}`}>
+        <div className={`min-h-[100dvh] bg-zinc-950 text-zinc-100 flex flex-col pt-safe ${isNavActive ? 'pb-24 pb-safe' : 'pb-6 pb-safe'}`}>
           {/* Top Header Contract */}
           <Header />
 

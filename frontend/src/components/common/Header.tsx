@@ -286,7 +286,7 @@ export const Header: React.FC = () => {
 
                 {/* Quick Account Switcher Dropdown (Crucial for testing all requirements!) */}
                 {isRoleMenuOpen && (
-                  <div className="absolute right-0 top-full mt-2 w-80 bg-zinc-900 border border-amber-500/40 rounded-2xl shadow-2xl z-50 p-3 space-y-2 text-xs">
+                  <div className="absolute right-0 top-full mt-2 w-[min(92vw,20rem)] bg-zinc-900 border border-amber-500/40 rounded-2xl shadow-2xl z-50 p-3 space-y-2 text-xs">
                     <div className="flex items-center justify-between pb-2 border-b border-zinc-800">
                       <span className="font-semibold text-zinc-200 flex items-center gap-1.5">
                         <UserCheck className="w-4 h-4 text-amber-400" />

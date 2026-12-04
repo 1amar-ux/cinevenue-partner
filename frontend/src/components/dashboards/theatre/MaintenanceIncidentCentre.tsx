@@ -494,7 +494,7 @@ export default function MaintenanceIncidentCentre({
       {/* Modal: Report New Incident */}
       {isCreateModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#121215] border border-white/10 rounded-2xl p-6 max-w-lg w-full space-y-4 shadow-2xl text-xs">
+          <div className="bg-[#121215] border border-white/10 rounded-2xl p-5 sm:p-6 max-w-lg w-full max-h-[90dvh] overflow-y-auto space-y-4 shadow-2xl text-xs">
             <div className="flex items-center justify-between border-b border-white/5 pb-3">
               <h3 className="text-sm font-bold uppercase tracking-wider text-text-primary flex items-center gap-2">
                 <Wrench className="w-4 h-4 text-gold" />
@@ -651,7 +651,7 @@ export default function MaintenanceIncidentCentre({
       {/* Modal: Incident Management & Workflow Progression */}
       {selectedIncident && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#121215] border border-white/10 rounded-2xl p-6 max-w-lg w-full space-y-4 shadow-2xl text-xs">
+          <div className="bg-[#121215] border border-white/10 rounded-2xl p-5 sm:p-6 max-w-lg w-full max-h-[90dvh] overflow-y-auto space-y-4 shadow-2xl text-xs">
             <div className="flex items-center justify-between border-b border-white/5 pb-3">
               <div className="flex items-center gap-2">
                 <span className="font-mono font-bold text-gold">{selectedIncident.id}</span>

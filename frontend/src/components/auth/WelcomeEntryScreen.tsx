@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
+import { theatreOperationsService } from '../../services/theatreOperationsService';
 import {
   Film,
   Sparkles,
@@ -22,13 +23,99 @@ import {
 export const WelcomeEntryScreen: React.FC = () => {
   const {
     login,
+    verifyAdminOtp,
+    resendAdminOtp,
     openRegistration,
     checkApplicationStatus,
     requestPasswordReset,
     resetPassword
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'LOGIN' | 'STATUS_TRACKER'>('LOGIN');
+  // Super Admin MFA OTP Verification Modal State
+  const [adminOtpOpen, setAdminOtpOpen] = useState(false);
+  const [adminChallengeToken, setAdminChallengeToken] = useState('');
+  const [adminOtpInput, setAdminOtpInput] = useState('');
+  const [adminOtpDestination, setAdminOtpDestination] = useState('');
+  const [adminOtpDevHint, setAdminOtpDevHint] = useState('');
+  const [adminOtpInfo, setAdminOtpInfo] = useState('');
+  const [adminOtpError, setAdminOtpError] = useState<string | null>(null);
+  const [adminOtpLoading, setAdminOtpLoading] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<'LOGIN' | 'STATUS_TRACKER' | 'ACTIVATE_MANAGER'>('LOGIN');
+
+  // Manager Activation State
+  const [actToken, setActToken] = useState('');
+  const [actEmail, setActEmail] = useState('');
+  const [actPassword, setActPassword] = useState('');
+  const [actConfirmPassword, setActConfirmPassword] = useState('');
+  const [actInfo, setActInfo] = useState<any | null>(null);
+  const [actError, setActError] = useState<string | null>(null);
+  const [actSuccess, setActSuccess] = useState<string | null>(null);
+  const [actLoading, setActLoading] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tok = params.get('token');
+    const mail = params.get('email');
+    if (tok) {
+      setActToken(tok);
+      if (mail) setActEmail(mail);
+      setActiveTab('ACTIVATE_MANAGER');
+      theatreOperationsService
+        .verifyManagerActivation(tok)
+        .then((info) => {
+          setActInfo(info);
+          if (info?.email) setActEmail(info.email);
+        })
+        .catch((err) => setActError(err.message || 'Activation token invalid or expired'));
+    }
+  }, []);
+
+  const handleVerifyInviteToken = async () => {
+    if (!actToken.trim()) return;
+    setActError(null);
+    setActLoading(true);
+    try {
+      const info = await theatreOperationsService.verifyManagerActivation(actToken.trim());
+      setActInfo(info);
+      if (info?.email) setActEmail(info.email);
+    } catch (err: any) {
+      setActError(err.message || 'Invalid activation token');
+    } finally {
+      setActLoading(false);
+    }
+  };
+
+  const handleActivateManagerSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setActError(null);
+    if (actPassword.length < 8) {
+      setActError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (actPassword !== actConfirmPassword) {
+      setActError('Passwords do not match.');
+      return;
+    }
+    setActLoading(true);
+    try {
+      const res = await theatreOperationsService.activateManagerAccount({
+        token: actToken.trim(),
+        password: actPassword,
+        email: actEmail.trim() || undefined
+      });
+      setActSuccess(res.message || 'Manager account activated! You can now sign in with your password.');
+      setIdentifier(actEmail.trim() || res.partner?.email || '');
+      setPassword(actPassword);
+      setTimeout(() => {
+        setActiveTab('LOGIN');
+      }, 1500);
+    } catch (err: any) {
+      setActError(err.message || 'Activation failed.');
+    } finally {
+      setActLoading(false);
+    }
+  };
 
   // Single Common Login Form
   const [identifier, setIdentifier] = useState('9491336996');
@@ -130,7 +217,15 @@ export const WelcomeEntryScreen: React.FC = () => {
 
     try {
       const res = await login(identifier, password);
-      if (!res.success && res.status) {
+      if (res.requiresOtp && res.challengeToken) {
+        setAdminChallengeToken(res.challengeToken);
+        setAdminOtpDestination(res.destination || identifier);
+        setAdminOtpDevHint(res.devCode || '');
+        setAdminOtpInfo(res.message || 'Enter the 4-digit OTP to unlock Super Admin Portal.');
+        setAdminOtpInput('');
+        setAdminOtpError(null);
+        setAdminOtpOpen(true);
+      } else if (!res.success && res.status) {
         // Status gated partner (PENDING, MORE_INFO_REQUIRED, REJECTED, SUSPENDED)
       } else if (!res.success) {
         setLoginError(res.message || 'Login failed. Please verify your mobile/email and password.');
@@ -139,6 +234,44 @@ export const WelcomeEntryScreen: React.FC = () => {
       setLoginError(err.message || 'Login failed. Please check your credentials.');
     } finally {
       setIsLoggingIn(false);
+    }
+  };
+
+  const handleAdminOtpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminOtpError(null);
+    if (adminOtpInput.trim().length !== 4) {
+      setAdminOtpError('Please enter the 4-digit security OTP.');
+      return;
+    }
+    setAdminOtpLoading(true);
+    try {
+      const res = await verifyAdminOtp(adminChallengeToken, adminOtpInput.trim());
+      if (res.success) {
+        setAdminOtpOpen(false);
+      } else {
+        setAdminOtpError(res.message || 'Invalid or expired OTP code.');
+      }
+    } catch (err: any) {
+      setAdminOtpError(err?.message || 'Error verifying OTP.');
+    } finally {
+      setAdminOtpLoading(false);
+    }
+  };
+
+  const handleAdminOtpResend = async () => {
+    setAdminOtpError(null);
+    setAdminOtpLoading(true);
+    try {
+      const res = await resendAdminOtp(adminChallengeToken);
+      if (res.success) {
+        if (res.devCode) setAdminOtpDevHint(res.devCode);
+        setAdminOtpInfo(res.message);
+      } else {
+        setAdminOtpError(res.message);
+      }
+    } finally {
+      setAdminOtpLoading(false);
     }
   };
 
@@ -227,6 +360,19 @@ export const WelcomeEntryScreen: React.FC = () => {
               >
                 <Clock className="w-3.5 h-3.5" />
                 <span>Track Status</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('ACTIVATE_MANAGER')}
+                className={`px-3.5 py-2 rounded-xl font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  activeTab === 'ACTIVATE_MANAGER'
+                    ? 'bg-zinc-800 text-amber-300 border border-amber-500/30'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Activate Manager</span>
               </button>
             </div>
 
@@ -346,6 +492,105 @@ export const WelcomeEntryScreen: React.FC = () => {
                     Use Password (Partner@123)
                   </button>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: ADMIN-PROVISIONED MANAGER ACTIVATION */}
+          {activeTab === 'ACTIVATE_MANAGER' && (
+            <div className="space-y-4">
+              <div>
+                <h2 className="text-xl font-bold font-cinzel text-zinc-100">
+                  Activate Manager Account
+                </h2>
+                <p className="text-xs text-zinc-400 mt-1">
+                  Enter the activation token provided by Super Admin to set your personal password and access your assigned theatre.
+                </p>
+              </div>
+
+              {actError && (
+                <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-xs text-rose-300">
+                  {actError}
+                </div>
+              )}
+              {actSuccess && (
+                <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-xs text-emerald-300">
+                  {actSuccess}
+                </div>
+              )}
+
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider">Activation Token</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={actToken}
+                      onChange={(e) => setActToken(e.target.value)}
+                      placeholder="Paste Super Admin activation token..."
+                      className="flex-1 px-3 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-zinc-100 font-mono focus:outline-none focus:border-amber-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleVerifyInviteToken}
+                      disabled={actLoading || !actToken.trim()}
+                      className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-semibold hover:bg-amber-500/20 cursor-pointer"
+                    >
+                      Verify
+                    </button>
+                  </div>
+                </div>
+
+                {actInfo && (
+                  <div className="p-3 bg-zinc-950 border border-zinc-800 rounded-xl text-xs space-y-1">
+                    <div className="font-bold text-amber-300">{actInfo.fullName} ({actInfo.employeeId})</div>
+                    <div className="text-zinc-400">Theatre: {actInfo.theatreName} • Role: {actInfo.assignedRole}</div>
+                    <div className="text-zinc-500">Assigned Screens: {(actInfo.assignedScreens || []).join(', ')}</div>
+                  </div>
+                )}
+
+                <form onSubmit={handleActivateManagerSubmit} className="space-y-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider">Work Email</label>
+                    <input
+                      type="email"
+                      value={actEmail}
+                      onChange={(e) => setActEmail(e.target.value)}
+                      placeholder="manager@theatre.com"
+                      required
+                      className="w-full px-3 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-zinc-100 focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider">Set Your Password (min 8 chars)</label>
+                    <input
+                      type="password"
+                      value={actPassword}
+                      onChange={(e) => setActPassword(e.target.value)}
+                      required
+                      minLength={8}
+                      className="w-full px-3 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-zinc-100 focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider">Confirm Password</label>
+                    <input
+                      type="password"
+                      value={actConfirmPassword}
+                      onChange={(e) => setActConfirmPassword(e.target.value)}
+                      required
+                      minLength={8}
+                      className="w-full px-3 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-zinc-100 focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={actLoading}
+                    className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 text-zinc-950 font-bold text-xs uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                  >
+                    {actLoading ? 'Activating Account...' : 'Set Password & Activate Manager Account'}
+                  </button>
+                </form>
               </div>
             </div>
           )}
@@ -668,6 +913,111 @@ export const WelcomeEntryScreen: React.FC = () => {
                 </button>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* SUPER ADMIN 2-FACTOR OTP VERIFICATION MODAL */}
+      {/* ===================================================================== */}
+      {adminOtpOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-zinc-900 border border-amber-500/40 rounded-3xl p-6 shadow-2xl space-y-5 relative">
+            <button
+              type="button"
+              onClick={() => {
+                setAdminOtpOpen(false);
+                setAdminOtpError(null);
+              }}
+              className="absolute right-4 top-4 text-zinc-400 hover:text-white cursor-pointer"
+              aria-label="Close Admin OTP Verification"
+            >
+              <XCircle className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 pr-8">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold font-cinzel text-zinc-100">
+                  Super Admin OTP Verification
+                </h3>
+                <p className="text-[11px] text-zinc-400">
+                  2-Step verification required before unlocking Platform Hub
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 bg-emerald-950/30 border border-emerald-500/30 rounded-xl text-xs text-emerald-200 space-y-1">
+              <p>{adminOtpInfo || `A 4-digit OTP has been sent to ${adminOtpDestination}.`}</p>
+              {adminOtpDevHint && (
+                <p className="text-[11px] font-mono text-amber-300">
+                  Verification OTP: <strong className="tracking-widest">{adminOtpDevHint}</strong>
+                </p>
+              )}
+            </div>
+
+            {adminOtpError && (
+              <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-300 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                <span>{adminOtpError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleAdminOtpSubmit} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider">
+                  Enter 4-Digit Security OTP
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={adminOtpInput}
+                  onChange={e => setAdminOtpInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder="••••"
+                  required
+                  className="w-full px-4 py-3 bg-zinc-950 border border-zinc-800 rounded-xl text-center text-lg font-mono font-bold tracking-[0.6em] text-amber-400 focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={adminOtpLoading || adminOtpInput.length !== 4}
+                className="w-full py-3.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-zinc-950 font-bold uppercase tracking-wider text-xs transition-all shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {adminOtpLoading ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>Verifying OTP...</span>
+                  </>
+                ) : (
+                  <>
+                    <KeyRound className="w-4 h-4" />
+                    <span>Verify OTP & Unlock Admin Hub</span>
+                  </>
+                )}
+              </button>
+
+              <div className="flex items-center justify-between text-[11px] pt-1">
+                <button
+                  type="button"
+                  onClick={handleAdminOtpResend}
+                  disabled={adminOtpLoading}
+                  className="text-amber-400 hover:text-amber-300 font-semibold hover:underline cursor-pointer"
+                >
+                  Resend OTP Code
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminOtpOpen(false)}
+                  className="text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

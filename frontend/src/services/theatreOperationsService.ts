@@ -8,7 +8,10 @@ const API_BASE = import.meta.env.VITE_API_URL || (typeof window !== 'undefined' 
 
 function getAuthHeader(): Record<string, string> {
   const token = typeof window !== 'undefined'
-    ? localStorage.getItem('partner_token') || localStorage.getItem('token') || localStorage.getItem('accessToken')
+    ? localStorage.getItem('partner_token') ||
+      localStorage.getItem('cine_access_token') ||
+      localStorage.getItem('token') ||
+      localStorage.getItem('accessToken')
     : '';
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
@@ -210,53 +213,14 @@ export const theatreOperationsService = {
   },
 
   async getShowSeatStatus(theatreId: string | number, showId: string) {
-    try {
-      const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/shows/${showId}/seat-status`, {
-        headers: { 'Content-Type': 'application/json', ...getAuthHeader() }
-      });
-      if (res.ok) {
-        return res.json();
-      }
-    } catch (e) {
-      // fallback
+    const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/shows/${showId}/seat-status`, {
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() }
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json.message || 'Failed to fetch live show seat map from server');
     }
-
-    const layout = generateFallbackLayout('Audi 1');
-    const total = layout.capacity;
-    const booked = 68;
-    const held = 4;
-    const blocked = 2;
-    const available = total - booked - held - blocked;
-    const occ = Math.round((booked / total) * 100);
-
-    return {
-      success: true,
-      data: {
-        summary: {
-          showId,
-          movieTitle: 'Kalki 2898 AD: Part 2',
-          theatreId: String(theatreId),
-          theatreName: 'AMB Cinemas Gachibowli',
-          screenId: 'scr-1',
-          screenName: 'Audi 1 (IMAX Laser 4K)',
-          showDate: new Date().toISOString().split('T')[0],
-          showTime: '06:15 PM',
-          totalConfiguredSeats: total,
-          sellableSeats: total,
-          bookedSeats: booked,
-          temporarilyHeldSeats: held,
-          blockedSeats: blocked,
-          remainingAvailableSeats: available,
-          occupancyPercentage: occ,
-          grossBookingAmount: booked * 280,
-          isPosIntegrated: true,
-          posProvider: 'CineVenue Native',
-          posConnectionStatus: 'CONNECTED',
-          lastSyncedAt: new Date().toISOString()
-        },
-        layout
-      }
-    };
+    return json;
   },
 
   async refreshShowSeatAvailability(theatreId: string | number, showId: string) {
@@ -364,16 +328,57 @@ export const theatreOperationsService = {
     return json.data?.show;
   },
 
-  async deleteShow(showId: string) {
+  async deleteShow(showId: string, securityCode?: string) {
     const res = await fetch(`${API_BASE}/api/v1/shows/${showId}`, {
       method: 'DELETE',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeader() }
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeader(),
+        ...(securityCode ? { 'x-security-code': securityCode } : {})
+      },
+      body: JSON.stringify(securityCode ? { securityCode } : {})
     });
     const json = await res.json();
     if (!res.ok) {
       throw new Error(json.message || 'Failed to cancel show');
     }
     return json;
+  },
+
+  async posCheckout(
+    theatreId: string | number,
+    payload: {
+      showId: string;
+      seats: string[];
+      paymentMethod: 'POS_CASH' | 'POS_UPI' | 'POS_CARD' | string;
+      customerName?: string;
+      customerMobile?: string;
+      customerEmail?: string;
+      counterId?: string;
+      cashierName?: string;
+    }
+  ) {
+    const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/pos/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload)
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.message || 'POS Checkout failed');
+    }
+    return json.data;
+  },
+
+  async calculatePosPrice(payload: { showId: string; tickets: Array<{ price: number; category?: string }> }) {
+    const res = await fetch(`${API_BASE}/api/v1/bookings/calculate-price`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload)
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.message || 'Failed to calculate pricing');
+    return json.data;
   },
 
   async getShowBookings(theatreId: string | number, showId: string, query?: string) {
@@ -405,10 +410,18 @@ export const theatreOperationsService = {
     return json;
   },
 
-  async blockSeat(theatreId: string | number, screenId: string, seatCode: string) {
+  async blockSeat(
+    theatreId: string | number,
+    screenId: string,
+    seatCode: string,
+    reason = 'Blocked by theatre management',
+    category = 'MANAGEMENT',
+    securityCode?: string
+  ) {
     const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/screens/${screenId}/seats/${seatCode}/block`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeader() }
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify({ seatCodes: [seatCode], reason, category, ...(securityCode ? { securityCode } : {}) })
     });
     const json = await res.json();
     if (!res.ok) {
@@ -417,15 +430,177 @@ export const theatreOperationsService = {
     return json;
   },
 
-  async releaseSeat(theatreId: string | number, screenId: string, seatCode: string) {
+  async blockSeatsBulk(
+    theatreId: string | number,
+    screenId: string,
+    payload: { seatCodes: string[]; reason: string; category?: string; securityCode?: string }
+  ) {
+    const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/screens/${screenId}/seats/block`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload)
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.message || 'Failed to block selected seats');
+    return json;
+  },
+
+  async releaseSeat(
+    theatreId: string | number,
+    screenId: string,
+    seatCode: string,
+    reason = 'Released by theatre management'
+  ) {
     const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/screens/${screenId}/seats/${seatCode}/release`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeader() }
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify({ seatCodes: [seatCode], reason })
     });
     const json = await res.json();
     if (!res.ok) {
       throw new Error(json.message || `Failed to release seat ${seatCode}`);
     }
+    return json;
+  },
+
+  async unblockSeatsBulk(
+    theatreId: string | number,
+    screenId: string,
+    payload: { seatCodes: string[]; reason?: string }
+  ) {
+    const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/screens/${screenId}/seats/unblock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload)
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.message || 'Failed to unblock selected seats');
+    return json;
+  },
+
+  async getBlockingHistory(theatreId: string | number, screenId: string = 'ALL') {
+    const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/screens/${screenId}/blocking-history`, {
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() }
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.message || 'Failed to load seat blocking history');
+    return json.data;
+  },
+
+  async getBookingsHistory(
+    theatreId: string | number,
+    filters?: {
+      search?: string;
+      date?: string;
+      screenId?: string;
+      showId?: string;
+      showTime?: string;
+      source?: string;
+      status?: string;
+    }
+  ) {
+    const params = new URLSearchParams();
+    if (filters?.search) params.set('search', filters.search);
+    if (filters?.date) params.set('date', filters.date);
+    if (filters?.screenId) params.set('screenId', filters.screenId);
+    if (filters?.showId) params.set('showId', filters.showId);
+    if (filters?.showTime) params.set('showTime', filters.showTime);
+    if (filters?.source) params.set('source', filters.source);
+    if (filters?.status) params.set('status', filters.status);
+    const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/bookings?${params.toString()}`, {
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() }
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.message || 'Failed to load bookings history');
+    return json.data?.bookings || [];
+  },
+
+  async downloadBookingsCsv(theatreId: string | number, filters?: Record<string, string>) {
+    const params = new URLSearchParams({ ...(filters || {}), format: 'csv' });
+    const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/bookings?${params.toString()}`, {
+      headers: { ...getAuthHeader() }
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.message || 'Export failed');
+    }
+    return res.text();
+  },
+
+  async cancelRefundBooking(
+    theatreId: string | number,
+    bookingId: string,
+    payload: { refund?: boolean; reason?: string; securityCode?: string }
+  ) {
+    const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/bookings/${bookingId}/cancel-refund`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload)
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.message || 'Failed to cancel/refund booking');
+    return json;
+  },
+
+  // Security Code Allocation & Verification
+  async getSecurityCodes(theatreId: string | number) {
+    const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/security-codes`, {
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() }
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.message || 'Failed to fetch security codes');
+    return json.data;
+  },
+
+  async allocateSecurityCode(theatreId: string | number, payload: any) {
+    const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/security-codes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload)
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.message || 'Failed to allocate security code');
+    return json.data;
+  },
+
+  async verifySecurityCode(theatreId: string | number, payload: { code: string; operation?: string; consume?: boolean }) {
+    const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/security-codes/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload)
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.message || 'Security code verification failed');
+    return json;
+  },
+
+  async revokeSecurityCode(theatreId: string | number, codeId: string, reason?: string) {
+    const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/security-codes/${codeId}/revoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify({ reason })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.message || 'Failed to revoke security code');
+    return json;
+  },
+
+  // Manager Activation
+  async verifyManagerActivation(token: string) {
+    const res = await fetch(`${API_BASE}/api/v1/partners/activate-manager/verify?token=${encodeURIComponent(token)}`);
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.message || 'Invalid activation token');
+    return json.data;
+  },
+
+  async activateManagerAccount(payload: { token: string; password: string; email?: string }) {
+    const res = await fetch(`${API_BASE}/api/v1/partners/activate-manager`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.message || 'Activation failed');
     return json;
   },
 
@@ -593,13 +768,42 @@ export const theatreOperationsService = {
   // -------------------------------------------------------------
   // MODULE 5: BUSINESS INTELLIGENCE & ANALYTICS
   // -------------------------------------------------------------
-  async getBIAnalytics(theatreId: string | number) {
-    const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/bi-analytics`, {
+  async getBIAnalytics(
+    theatreId: string | number,
+    period: 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom' = 'daily',
+    startDate?: string,
+    endDate?: string,
+    screenId?: string
+  ) {
+    const params = new URLSearchParams();
+    params.set('period', period);
+    if (startDate) params.set('startDate', startDate);
+    if (endDate) params.set('endDate', endDate);
+    if (screenId && screenId !== 'ALL') params.set('screenId', screenId);
+    const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/bi-analytics?${params.toString()}`, {
       headers: { 'Content-Type': 'application/json', ...getAuthHeader() }
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.message || 'Failed to load BI analytics');
     return json.data;
+  },
+
+  async downloadBIAnalyticsCsv(
+    theatreId: string | number,
+    period: string,
+    startDate?: string,
+    endDate?: string,
+    screenId?: string
+  ) {
+    const params = new URLSearchParams({ period, format: 'csv' });
+    if (startDate) params.set('startDate', startDate);
+    if (endDate) params.set('endDate', endDate);
+    if (screenId && screenId !== 'ALL') params.set('screenId', screenId);
+    const res = await fetch(`${API_BASE}/api/v1/theatres/${theatreId}/bi-analytics?${params.toString()}`, {
+      headers: { ...getAuthHeader() }
+    });
+    if (!res.ok) throw new Error('Failed to export analytics report');
+    return res.text();
   },
 
   // -------------------------------------------------------------

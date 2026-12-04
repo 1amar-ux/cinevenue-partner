@@ -92,7 +92,19 @@ interface AppContextType {
   setActiveAdminTab: (tab: 'AUTHPANEL' | 'PARTNERS' | 'AUDIT_LOGS') => void;
 
   // Auth & Navigation Actions
-  login: (identifier: string, password: string) => Promise<{ success: boolean; message: string; role?: string; status?: ApprovalStatus; partner?: PartnerBusiness }>;
+  login: (identifier: string, password: string) => Promise<{
+    success: boolean;
+    message: string;
+    role?: string;
+    status?: ApprovalStatus;
+    partner?: PartnerBusiness;
+    requiresOtp?: boolean;
+    challengeToken?: string;
+    destination?: string;
+    devCode?: string;
+  }>;
+  verifyAdminOtp: (challengeToken: string, otp: string) => Promise<{ success: boolean; message: string }>;
+  resendAdminOtp: (challengeToken: string) => Promise<{ success: boolean; message: string; destination?: string; devCode?: string }>;
   requestPasswordReset: (identifier: string) => Promise<{ success: boolean; message: string; otp?: string; resetToken?: string }>;
   resetPassword: (identifier: string, otp: string, newPassword: string, resetToken?: string) => Promise<{ success: boolean; message: string }>;
   loginPartner: (identifier: string, password?: string) => Promise<{ success: boolean; message: string; partner?: PartnerBusiness; status?: ApprovalStatus }>;
@@ -254,7 +266,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [showBrandIntro, setShowBrandIntro] = useState<boolean>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
-      if (params.get('skipIntro') === 'true' || params.get('e2e') === 'true') {
+      if (params.get('skipIntro') === 'true' || params.get('e2e') === 'true' || params.get('devicePreview') === '1') {
         return false;
       }
     } catch {
@@ -548,8 +560,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const parseJsonSafe = async (res: Response): Promise<any> => {
+    const raw = await res.text();
+    if (!raw || !raw.trim()) {
+      return { success: false, message: `Server returned empty response (HTTP ${res.status})` };
+    }
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return { success: false, message: `Invalid server response (HTTP ${res.status})` };
+    }
+  };
+
   // Unified Single Login Gateway: Automatic Admin & Partner Identification
-  const login = async (identifier: string, password: string): Promise<{ success: boolean; message: string; role?: string; status?: ApprovalStatus; partner?: PartnerBusiness }> => {
+  const login = async (identifier: string, password: string): Promise<{
+    success: boolean;
+    message: string;
+    role?: string;
+    status?: ApprovalStatus;
+    partner?: PartnerBusiness;
+    requiresOtp?: boolean;
+    challengeToken?: string;
+    destination?: string;
+    devCode?: string;
+  }> => {
     const cleanId = identifier.trim();
     const cleanPass = password.trim();
 
@@ -564,10 +598,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ identifier: cleanId, email: cleanId, mobile: cleanId, password: cleanPass })
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
+
+      // Case A0: Super Admin Password Verified -> Requires Mandatory 2-Factor OTP Challenge
+      if (data.requiresOtp && data.challengeToken) {
+        return {
+          success: true,
+          requiresOtp: true,
+          role: 'ADMIN',
+          challengeToken: data.challengeToken,
+          destination: data.destination,
+          devCode: data.devCode,
+          message: data.message || 'Enter the 4-digit Super Admin verification OTP.'
+        };
+      }
 
       // Case A: CineVenue Administrator
       if (data.role === 'ADMIN' && (data.success || data.status === 'APPROVED')) {
+        const tok = data.token || data.accessToken || '';
+        if (tok) localStorage.setItem('partner_token', tok);
         setUserSession({
           type: 'ADMIN',
           partnerId: 'ADMIN-PORTAL',
@@ -579,7 +628,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             'VIEW_SCREENS', 'CUSTOMER_ASSIST', 'REVENUE_VIEW', 'EMPLOYEE_ADMIN',
             'BANK_SETTINGS', 'BUSINESS_SETTINGS'
           ],
-          adminToken: data.token || data.accessToken
+          adminToken: tok
         });
         setActiveAdminTab('AUTHPANEL');
         addAuditLog('ADMIN_AUTHENTICATED', 'Super Admin verified credentials and unlocked Founder Control Hub.');
@@ -597,23 +646,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
 
         if (data.success && (data.status === 'APPROVED' || bp.status === 'APPROVED')) {
-          // Approved Partner -> Open respective Dashboard
+          const tok = data.token || data.accessToken || '';
+          if (tok) localStorage.setItem('partner_token', tok);
+          const candidateRole = String(data.user?.role || data.partner?.role || data.role || 'OWNER').toUpperCase();
+          const partnerCategoryNames = [
+            'THEATRE_PARTNER',
+            'EVENT_ORGANIZER',
+            'PRODUCTION_HOUSE',
+            'ENTERTAINMENT_PARTNER',
+            'EVENT_MANAGEMENT',
+            'CUSTOMER'
+          ];
+          const isManagerOrStaff = [
+            'THEATRE_MANAGER',
+            'ASSISTANT_MANAGER',
+            'SCREEN_MANAGER',
+            'FLOOR_SUPERVISOR',
+            'BOOKING_EXECUTIVE',
+            'CASHIER',
+            'SECURITY_SUPERVISOR'
+          ].includes(candidateRole);
+          const resolvedRole = isManagerOrStaff
+            ? candidateRole
+            : (partnerCategoryNames.includes(candidateRole) ? 'OWNER' : candidateRole);
+
           setUserSession({
-            type: 'OWNER',
+            type: isManagerOrStaff ? 'EMPLOYEE' : 'OWNER',
             partnerId: bp.id,
             name: bp.ownerName,
             mobile: bp.mobile,
-            role: 'OWNER',
-            permissions: [
-              'QR_SCANNING', 'TICKET_VERIFICATION', 'POS_BOOKING', 'SHOW_TIMINGS',
-              'VIEW_SCREENS', 'CUSTOMER_ASSIST', 'REVENUE_VIEW', 'EMPLOYEE_ADMIN',
-              'BANK_SETTINGS', 'BUSINESS_SETTINGS'
-            ],
-            partnerToken: data.token || data.accessToken
-          });
-          setActiveLocationId(bp.activeLocationId || 'LOC-PUNE-01');
-          addAuditLog('PARTNER_LOGIN', `Partner '${bp.businessName}' (${bp.category}) logged in successfully.`);
-          return { success: true, message: 'Login successful.', role: bp.category, status: 'APPROVED', partner: bp };
+            role: resolvedRole as any,
+            employeeId: data.user?.employeeId || data.partner?.employeeId,
+            assignedScreens: data.user?.assignedScreens || data.partner?.assignedScreens || ['ALL'],
+            assignedCounter: data.user?.assignedCounter || data.partner?.assignedCounter || null,
+            assignedTheatreId: data.user?.theatreId || data.partner?.activeLocationId,
+            permissions: isManagerOrStaff
+              ? ['QR_SCANNING', 'TICKET_VERIFICATION', 'POS_BOOKING', 'SHOW_TIMINGS', 'VIEW_SCREENS', 'CUSTOMER_ASSIST']
+              : [
+                  'QR_SCANNING', 'TICKET_VERIFICATION', 'POS_BOOKING', 'SHOW_TIMINGS',
+                  'VIEW_SCREENS', 'CUSTOMER_ASSIST', 'REVENUE_VIEW', 'EMPLOYEE_ADMIN',
+                  'BANK_SETTINGS', 'BUSINESS_SETTINGS'
+                ],
+            partnerToken: tok
+          } as any);
+          setActiveLocationId(data.user?.theatreId || bp.activeLocationId || 'th_2');
+          addAuditLog('PARTNER_LOGIN', `${resolvedRole} '${bp.ownerName}' (${bp.businessName}) logged in successfully.`);
+          return { success: true, message: 'Login successful.', role: resolvedRole, status: 'APPROVED', partner: bp };
         } else {
           // Status Gated: PENDING, UNDER_REVIEW, MORE_INFO_REQUIRED, REJECTED, SUSPENDED
           setUserSession({
@@ -655,6 +733,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const verifyAdminOtp = async (challengeToken: string, otp: string): Promise<{ success: boolean; message: string }> => {
+    try {
+      const res = await fetch('/api/partners/verify-admin-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeToken, otp: otp.trim() })
+      });
+      const data = await parseJsonSafe(res);
+      if (res.ok && data.success && (data.token || data.accessToken)) {
+        const tok = data.token || data.accessToken;
+        localStorage.setItem('partner_token', tok);
+        setUserSession({
+          type: 'ADMIN',
+          partnerId: 'ADMIN-PORTAL',
+          name: data.user?.name || 'CineVenue Super Admin',
+          mobile: data.user?.mobile || '+91 1800 200 999',
+          role: 'ADMIN',
+          permissions: [
+            'QR_SCANNING', 'TICKET_VERIFICATION', 'POS_BOOKING', 'SHOW_TIMINGS',
+            'VIEW_SCREENS', 'CUSTOMER_ASSIST', 'REVENUE_VIEW', 'EMPLOYEE_ADMIN',
+            'BANK_SETTINGS', 'BUSINESS_SETTINGS'
+          ],
+          adminToken: tok
+        });
+        setActiveAdminTab('AUTHPANEL');
+        addAuditLog('ADMIN_OTP_VERIFIED', 'Super Admin verified credentials & 2FA OTP to unlock Founder Control Hub.');
+        return { success: true, message: data.message || 'Super Admin OTP verified.' };
+      }
+      return { success: false, message: data.message || 'Invalid or expired OTP.' };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Unable to verify Admin OTP.' };
+    }
+  };
+
+  const resendAdminOtp = async (challengeToken: string): Promise<{ success: boolean; message: string; destination?: string; devCode?: string }> => {
+    try {
+      const res = await fetch('/api/partners/resend-admin-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeToken })
+      });
+      const data = await parseJsonSafe(res);
+      return {
+        success: Boolean(res.ok && data.success),
+        message: data.message || 'Unable to resend OTP.',
+        destination: data.destination,
+        devCode: data.devCode
+      };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Unable to resend OTP.' };
+    }
+  };
+
   const requestPasswordReset = async (identifier: string): Promise<{ success: boolean; message: string; otp?: string; resetToken?: string }> => {
     try {
       const res = await fetch('/api/partners/forgot-password', {
@@ -662,7 +793,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ identifier: identifier.trim() })
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       return data;
     } catch (err: any) {
       return {
@@ -684,7 +815,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           resetToken
         })
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       return data;
     } catch (err: any) {
       return {
@@ -719,6 +850,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       permissions: []
     });
     localStorage.removeItem(STORAGE_PREFIX + 'user_session');
+    localStorage.removeItem('partner_token');
     addAuditLog('USER_LOGOUT', 'User logged out and returned to Welcome screen.');
   };
 
@@ -1248,6 +1380,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         activeAdminTab,
         setActiveAdminTab,
         login,
+        verifyAdminOtp,
+        resendAdminOtp,
         loginPartner,
         loginAdmin,
         logout,

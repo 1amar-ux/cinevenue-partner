@@ -42,6 +42,13 @@ export default function Dashboard({ theatre, bookings, schedules, movies }: Dash
   });
 
   const [metrics, setMetrics] = useState<any | null>(null);
+  const [screenStats, setScreenStats] = useState({
+    totalScreens: 0,
+    activeScreens: 0,
+    inactiveScreens: 0,
+    maintenanceScreens: 0,
+    totalCapacity: 0
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<Date>(new Date());
@@ -51,12 +58,19 @@ export default function Dashboard({ theatre, bookings, schedules, movies }: Dash
     setLoading(true);
     setError(null);
     try {
-      const data = await theatreOperationsService.getDashboardMetrics(
-        theatre.id,
-        filter,
-        filter === "custom" ? customStartDate : undefined,
-        filter === "custom" ? customEndDate : undefined
-      );
+      const [data, scrStats] = await Promise.all([
+        theatreOperationsService.getDashboardMetrics(
+          theatre.id,
+          filter,
+          filter === "custom" ? customStartDate : undefined,
+          filter === "custom" ? customEndDate : undefined
+        ),
+        theatreOperationsService.getScreenStats(theatre.id).catch(() => null)
+      ]);
+
+      if (scrStats) {
+        setScreenStats(scrStats);
+      }
 
       if (data) {
         setMetrics(data);
@@ -159,8 +173,8 @@ export default function Dashboard({ theatre, bookings, schedules, movies }: Dash
         </div>
 
         {/* Date Filter Controls */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="bg-[#1A1A1E] border border-white/10 rounded-xl p-1 flex items-center gap-1 text-xs font-semibold">
+        <div className="flex flex-wrap items-center gap-2 max-w-full">
+          <div className="bg-[#1A1A1E] border border-white/10 rounded-xl p-1 flex flex-wrap items-center gap-1 text-xs font-semibold max-w-full">
             {(
               [
                 { id: "today", label: "Today" },
@@ -174,7 +188,7 @@ export default function Dashboard({ theatre, bookings, schedules, movies }: Dash
                 key={btn.id}
                 type="button"
                 onClick={() => setFilter(btn.id)}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer border-0 ${
+                className={`px-2.5 sm:px-3 py-1.5 rounded-lg whitespace-nowrap transition-all cursor-pointer border-0 ${
                   filter === btn.id
                     ? "bg-gold text-black font-bold shadow-md shadow-gold/20"
                     : "text-zinc-400 hover:text-zinc-100 hover:bg-white/5"
@@ -245,7 +259,49 @@ export default function Dashboard({ theatre, bookings, schedules, movies }: Dash
         </div>
       )}
 
-      {/* 2. Top Metric KPI Grid */}
+      {/* 2A. Multi-Screen Auditorium Status Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="bg-[#121215] border border-white/10 rounded-2xl p-4 space-y-1 shadow-lg">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] uppercase font-bold tracking-wider text-zinc-400">Total Screens</span>
+            <Layers className="w-3.5 h-3.5 text-gold" />
+          </div>
+          <div className="text-2xl font-bold font-mono text-white">{screenStats.totalScreens}</div>
+          <span className="text-[10px] text-zinc-500">{screenStats.totalCapacity} total seats</span>
+        </div>
+
+        <div className="bg-[#121215] border border-emerald-500/20 bg-emerald-500/[0.02] rounded-2xl p-4 space-y-1 shadow-lg">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-400 flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              Active Screens
+            </span>
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+          </div>
+          <div className="text-2xl font-bold font-mono text-emerald-400">{screenStats.activeScreens}</div>
+          <span className="text-[10px] text-emerald-500/80">Available for show scheduling</span>
+        </div>
+
+        <div className="bg-[#121215] border border-zinc-700/30 rounded-2xl p-4 space-y-1 shadow-lg">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] uppercase font-bold tracking-wider text-zinc-400">Inactive Screens</span>
+            <Activity className="w-3.5 h-3.5 text-zinc-500" />
+          </div>
+          <div className="text-2xl font-bold font-mono text-zinc-300">{screenStats.inactiveScreens}</div>
+          <span className="text-[10px] text-zinc-500">Temporarily off-line</span>
+        </div>
+
+        <div className="bg-[#121215] border border-amber-500/20 bg-amber-500/[0.02] rounded-2xl p-4 space-y-1 shadow-lg">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] uppercase font-bold tracking-wider text-amber-400">Under Maintenance</span>
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+          </div>
+          <div className="text-2xl font-bold font-mono text-amber-400">{screenStats.maintenanceScreens}</div>
+          <span className="text-[10px] text-amber-500/80">Scheduling locked & guarded</span>
+        </div>
+      </div>
+
+      {/* 2B. Commercial Performance KPI Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         
         {/* Gross Revenue Card */}

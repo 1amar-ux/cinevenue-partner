@@ -1,5 +1,4 @@
 import { execSync } from 'child_process';
-import path from 'path';
 
 async function runAllSuites() {
   console.log('================================================================================');
@@ -7,7 +6,6 @@ async function runAllSuites() {
   console.log('================================================================================\n');
 
   const projectRoot = process.cwd();
-  const coreRoot = 'D:\\cinevenuefinal';
 
   const testSuites = [
     { name: 'Unit: Formatters & Shared Helpers', cmd: `npx tsx tests/unit/formatters.test.ts` },
@@ -18,8 +16,7 @@ async function runAllSuites() {
     { name: 'Integration: Redis & Cache Infrastructure', cmd: `npx tsx tests/integration/redis_connectivity.test.ts` },
     { name: 'Integration: Mobile Android Validation', cmd: `npx tsx tests/integration/mobile_android_validation.test.ts` },
     { name: 'E2E: Partner & Core Sanity Flow', cmd: `npx tsx tests/e2e/partner_flow.test.ts` },
-    { name: 'External Acceptance: Brand Intro & 7.5s Sequence', cmd: `npx tsx ${path.join(coreRoot, 'tests', 'test_partner_brand_intro.ts')}` },
-    { name: 'External Acceptance: Navigation & RBAC Matrix', cmd: `npx tsx ${path.join(coreRoot, 'tests', 'test_theatre_navigation_rbac.ts')}` }
+    { name: 'Integration: Multi-Screen Theatre Partner System (10 Scenarios)', cmd: `npx tsx tests/integration/multiscreen_theatre_partner.test.ts` }
   ];
 
   let passedSuites = 0;

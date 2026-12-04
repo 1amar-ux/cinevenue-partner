@@ -155,7 +155,7 @@ export const RegistrationWizard: React.FC = () => {
     <div className="max-w-5xl mx-auto p-3 sm:p-8 space-y-6 sm:space-y-8">
       
       {/* Top Exit Navigation */}
-      <div className="flex items-center justify-between pb-2 border-b border-zinc-800">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-zinc-800">
         <button
           type="button"
           onClick={logout}
@@ -186,7 +186,7 @@ export const RegistrationWizard: React.FC = () => {
       {/* Step 1: Category Selection Grid */}
       {step === 'CATEGORY_SELECT' && (
         <div className="space-y-6">
-          <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
             <span className="text-xs font-semibold text-amber-400 uppercase tracking-wider">
               Step 1 of 2: Select Your Business Category
             </span>

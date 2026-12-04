@@ -1,603 +1,468 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   Ticket,
   Search,
-  Filter,
-  Mail,
   CheckCircle2,
   AlertCircle,
-  Calendar,
   X,
-  Phone,
-  User,
-  Film,
   Download,
-  Printer,
-  ArrowUpDown,
-  Clock,
-  ShieldCheck,
   RefreshCw,
-  AlertTriangle
+  ShieldCheck
 } from "lucide-react";
 import { Booking } from "../../../../types";
+import { theatreOperationsService } from "../../../../services/theatreOperationsService";
+import { useApp } from "../../../../context/AppContext";
 
 interface BookingsProps {
+  theatreId?: number | string;
   theatreName: string;
-  bookings: Booking[];
+  bookings?: Booking[];
   onUpdateBookings?: (updatedBookings: Booking[]) => void;
 }
 
-interface RefundClaim {
-  id: string;
-  bookingId: string;
-  customerName: string;
-  movieTitle: string;
-  showTime: string;
-  amount: number;
-  reason: string;
-  status: "Pending" | "Approved" | "Rejected";
-  requestedDate: string;
-}
+export default function Bookings({ theatreId, theatreName }: BookingsProps) {
+  const { activeLocationId, userSession } = useApp();
+  const effectiveTheatreId = theatreId || activeLocationId || "th_2";
 
-export default function Bookings({ theatreName, bookings, onUpdateBookings }: BookingsProps) {
-  const [activeSubTab, setActiveSubTab] = useState<"all" | "refunds">("all");
-  const [searchTerm, setSearchTerm] = useState("");
-  const [statusFilter, setStatusFilter] = useState("All");
-  const [dateFilter, setDateFilter] = useState("");
-  
-  // Selected booking for detailed modal
-  const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
-  
-  // Local/Session level Bookings list to support full cancellation state changes
-  const [localBookings, setLocalBookings] = useState<Booking[]>(() => {
-    const saved = localStorage.getItem(`cine_bookings_isolated_${theatreName}`);
-    if (saved) return JSON.parse(saved);
-    
-    // Fallback: populate with some high-fidelity custom items for this specific theatre
-    const baseBookings = bookings.filter(b => b.theatreName === theatreName);
-    if (baseBookings.length > 0) return baseBookings;
-
-    return [
-      {
-        id: "BK-829104",
-        movieTitle: "Kalki 2898 AD",
-        theatreName,
-        seats: ["A3", "A4"],
-        totalPrice: 530,
-        date: "Today",
-        timeSlot: "07:30 PM",
-        status: "Settled",
-        userEmail: "member@cinevenue.com",
-        city: "Hyderabad",
-        userName: "Premium Member",
-        mobileNumber: "9876543210"
-      },
-      {
-        id: "BK-193042",
-        movieTitle: "Stree 2",
-        theatreName,
-        seats: ["F12", "F13", "F14"],
-        totalPrice: 660,
-        date: "Today",
-        timeSlot: "04:30 PM",
-        status: "Pending",
-        userEmail: "shreyas.pant@gmail.com",
-        city: "Hyderabad",
-        userName: "Shreyas Pant",
-        mobileNumber: "9988224411"
-      },
-      {
-        id: "BK-552910",
-        movieTitle: "Deadpool & Wolverine",
-        theatreName,
-        seats: ["J1", "J2"],
-        totalPrice: 600,
-        date: "Today",
-        timeSlot: "10:15 PM",
-        status: "Cancelled",
-        userEmail: "vignesh.r@yahoo.co.in",
-        city: "Hyderabad",
-        userName: "Vignesh Raghavan",
-        mobileNumber: "9123456780"
-      }
-    ];
-  });
-
-  // Refund Claims State (local persistent storage)
-  const [refundClaims, setRefundClaims] = useState<RefundClaim[]>(() => {
-    const saved = localStorage.getItem(`cine_refund_claims_${theatreName}`);
-    return saved ? JSON.parse(saved) : [
-      {
-        id: "REF-4019",
-        bookingId: "BK-193042",
-        customerName: "Shreyas Pant",
-        movieTitle: "Stree 2",
-        showTime: "04:30 PM",
-        amount: 660,
-        reason: "Family emergency, unable to reach the theater in time. Requesting refund.",
-        status: "Pending",
-        requestedDate: "Today"
-      },
-      {
-        id: "REF-2910",
-        bookingId: "BK-552910",
-        customerName: "Vignesh Raghavan",
-        movieTitle: "Deadpool & Wolverine",
-        showTime: "10:15 PM",
-        amount: 600,
-        reason: "Booked incorrect time slot accidentally.",
-        status: "Approved",
-        requestedDate: "Yesterday"
-      }
-    ];
-  });
-
+  const [bookingsList, setBookingsList] = useState<any[]>([]);
+  const [screens, setScreens] = useState<Array<{ id: string; name: string }>>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Filters
+  const [searchTerm, setSearchTerm] = useState("");
+  const [dateFilter, setDateFilter] = useState("");
+  const [screenFilter, setScreenFilter] = useState("ALL");
+  const [sourceFilter, setSourceFilter] = useState("ALL");
+  const [statusFilter, setStatusFilter] = useState("ALL");
+
+  // Detail & Cancellation Modal
+  const [selectedBooking, setSelectedBooking] = useState<any | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<any | null>(null);
+  const [cancelReason, setCancelReason] = useState("Customer requested cancellation at counter");
+  const [refundEnabled, setRefundEnabled] = useState(true);
+  const [securityCodeInput, setSecurityCodeInput] = useState("");
+  const [cancelling, setCancelling] = useState(false);
 
   const showToastMsg = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 3000);
+    setTimeout(() => setToast(null), 3500);
   };
 
   useEffect(() => {
-    localStorage.setItem(`cine_bookings_isolated_${theatreName}`, JSON.stringify(localBookings));
-    if (onUpdateBookings) {
-      onUpdateBookings(localBookings);
+    theatreOperationsService
+      .getTheatreScreens(effectiveTheatreId)
+      .then((data) => {
+        setScreens(data?.screens || []);
+      })
+      .catch(() => setScreens([]));
+  }, [effectiveTheatreId]);
+
+  const fetchBookings = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const list = await theatreOperationsService.getBookingsHistory(effectiveTheatreId, {
+        search: searchTerm.trim() || undefined,
+        date: dateFilter || undefined,
+        screenId: screenFilter !== "ALL" ? screenFilter : undefined,
+        source: sourceFilter !== "ALL" ? sourceFilter : undefined,
+        status: statusFilter !== "ALL" ? statusFilter : undefined
+      });
+      setBookingsList(list);
+    } catch (err: any) {
+      setError(err?.message || "Failed to fetch live booking history from PostgreSQL.");
+    } finally {
+      setLoading(false);
     }
-  }, [localBookings]);
+  }, [effectiveTheatreId, searchTerm, dateFilter, screenFilter, sourceFilter, statusFilter]);
 
   useEffect(() => {
-    localStorage.setItem(`cine_refund_claims_${theatreName}`, JSON.stringify(refundClaims));
-  }, [refundClaims]);
+    fetchBookings();
+  }, [fetchBookings]);
 
-  // Handle manual cancel booking
-  const handleCancelBooking = (bookingId: string) => {
-    if (confirm(`Are you sure you want to cancel booking ${bookingId}? Seats will be released instantly.`)) {
-      setLocalBookings(prev =>
-        prev.map(b => (b.id === bookingId ? { ...b, status: "Cancelled" } : b))
-      );
-      if (selectedBooking && selectedBooking.id === bookingId) {
-        setSelectedBooking(p => p ? { ...p, status: "Cancelled" } : null);
-      }
-      showToastMsg(`Booking ${bookingId} cancelled successfully!`);
+  const handleExportCsv = async () => {
+    try {
+      const csv = await theatreOperationsService.downloadBookingsCsv(effectiveTheatreId, {
+        ...(searchTerm.trim() ? { search: searchTerm.trim() } : {}),
+        ...(dateFilter ? { date: dateFilter } : {}),
+        ...(screenFilter !== "ALL" ? { screenId: screenFilter } : {}),
+        ...(sourceFilter !== "ALL" ? { source: sourceFilter } : {}),
+        ...(statusFilter !== "ALL" ? { status: statusFilter } : {})
+      });
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `cinevenue_bookings_${effectiveTheatreId}_${Date.now()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToastMsg("Exported live booking ledger CSV.");
+    } catch (err: any) {
+      setError(err?.message || "Not authorized to export bookings CSV.");
     }
   };
 
-  // Resend via Email/SMS
-  const handleResendNotification = (b: Booking, type: "Email" | "SMS") => {
-    showToastMsg(`Resending Ticket via ${type} to ${type === "Email" ? b.userEmail : b.mobileNumber || "client's phone"}...`);
-    setTimeout(() => {
-      alert(`API Success! Ticket details for booking ${b.id} dispatched via secure CineVenue gateway!`);
-    }, 800);
+  const handleConfirmCancelRefund = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancelTarget) return;
+    setCancelling(true);
+    setError(null);
+    try {
+      await theatreOperationsService.cancelRefundBooking(effectiveTheatreId, cancelTarget.id, {
+        refund: refundEnabled,
+        reason: cancelReason.trim(),
+        ...(securityCodeInput.trim() ? { securityCode: securityCodeInput.trim() } : {})
+      });
+      showToastMsg(`Booking ${cancelTarget.bookingNumber} ${refundEnabled ? "refunded" : "cancelled"} & seats released.`);
+      setCancelTarget(null);
+      setSecurityCodeInput("");
+      fetchBookings();
+    } catch (err: any) {
+      setError(err?.message || "Failed to cancel/refund booking.");
+    } finally {
+      setCancelling(false);
+    }
   };
 
-  // Reprint ticket simulator
-  const handleReprintTicket = (b: Booking) => {
-    showToastMsg(`Spooling printer job for ticket ${b.id}...`);
-    setTimeout(() => {
-      alert(`POS Printer Spool Successful!\nTicket ID: ${b.id}\nMovie: ${b.movieTitle}\nSeats: ${b.seats.join(", ")}\nTotal: ₹${b.totalPrice}`);
-    }, 600);
-  };
-
-  // Download ticket PDF simulator
-  const handleDownloadTicket = (b: Booking) => {
-    showToastMsg(`Generating high-res secure PDF receipt for ${b.id}...`);
-    setTimeout(() => {
-      alert(`Download started: ticket_receipt_${b.id}.pdf`);
-    }, 500);
-  };
-
-  // Approve Refund Claim
-  const handleApproveRefund = (claimId: string, bookingId: string) => {
-    setRefundClaims(prev =>
-      prev.map(c => (c.id === claimId ? { ...c, status: "Approved" } : c))
-    );
-    setLocalBookings(prev =>
-      prev.map(b => (b.id === bookingId ? { ...b, status: "Cancelled" } : b))
-    );
-    showToastMsg(`Refund claim ${claimId} approved! Funds routed back.`);
-  };
-
-  // Reject Refund Claim
-  const handleRejectRefund = (claimId: string) => {
-    setRefundClaims(prev =>
-      prev.map(c => (c.id === claimId ? { ...c, status: "Rejected" } : c))
-    );
-    showToastMsg(`Refund claim ${claimId} rejected.`);
-  };
-
-  // Filtering Logic
-  const filteredBookings = localBookings.filter((b) => {
-    const matchesSearch =
-      b.movieTitle.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      b.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (b.userEmail && b.userEmail.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (b.userName && b.userName.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (b.mobileNumber && b.mobileNumber.includes(searchTerm));
-    
-    const matchesStatus =
-      statusFilter === "All" ||
-      b.status === statusFilter;
-    
-    const matchesDate = !dateFilter || b.date === dateFilter;
-
-    return matchesSearch && matchesStatus && matchesDate;
-  });
+  const userRole = String(userSession?.role || "OWNER").toUpperCase();
+  const isOwner = userRole.includes("OWNER") || userRole.includes("ADMIN");
 
   return (
-    <div className="space-y-6 text-left select-none relative pb-12 text-xs">
-      {/* Toast Alert Banner */}
+    <div className="space-y-6">
       {toast && (
-        <div className="fixed top-4 right-4 z-50 p-4 rounded-xl shadow-2xl bg-gold text-[#0A0A0B] font-bold flex items-center gap-2 transition-all">
-          <CheckCircle2 className="w-5 h-5 shrink-0" />
+        <div className="fixed bottom-6 right-6 z-50 bg-[#121215] border border-gold/40 text-gold px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-semibold">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           <span>{toast}</span>
         </div>
       )}
 
-      {/* Header Block */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl md:text-2xl font-display font-bold text-text-primary tracking-wide flex items-center gap-2">
-            <Ticket className="w-6 h-6 text-gold" />
-            <span>Ticketing & Booking Core</span>
+          <h2 className="text-xl md:text-2xl font-bold text-text-primary tracking-wide">
+            Booking History &amp; Customer Ledger
           </h2>
           <p className="text-xs text-text-secondary mt-0.5">
-            Audit user seat bookings, dispatch multi-channel vouchers, and resolve customer refund requests
+            Live PostgreSQL ticket records for {theatreName} across Online &amp; POS channels
           </p>
         </div>
 
-        {/* Tab Selection */}
-        <div className="flex bg-[#121215] border border-white/5 p-1 rounded-xl">
+        <div className="flex items-center gap-2">
           <button
-            onClick={() => setActiveSubTab("all")}
-            className={`px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-all cursor-pointer border-0 ${
-              activeSubTab === "all"
-                ? "bg-gold text-black shadow"
-                : "text-text-secondary hover:text-white"
-            }`}
+            type="button"
+            onClick={fetchBookings}
+            className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer"
           >
-            Active Bookings ({filteredBookings.length})
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            Refresh
           </button>
           <button
-            onClick={() => setActiveSubTab("refunds")}
-            className={`px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-all cursor-pointer border-0 ${
-              activeSubTab === "refunds"
-                ? "bg-gold text-black shadow"
-                : "text-text-secondary hover:text-white"
-            }`}
+            type="button"
+            onClick={handleExportCsv}
+            className="px-3.5 py-2 rounded-xl bg-gold hover:bg-gold-light text-black text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
-            Refund Requests ({refundClaims.filter(r => r.status === "Pending").length})
+            <Download className="w-3.5 h-3.5" />
+            Export CSV
           </button>
         </div>
       </div>
 
-      {activeSubTab === "all" ? (
-        <>
-          {/* Filtering controls */}
-          <div className="flex flex-col md:flex-row gap-4 items-center bg-[#121215] border border-white/5 p-4 rounded-xl shadow-md">
-            <div className="relative w-full md:flex-1">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" />
-              <input
-                type="text"
-                className="w-full bg-white/[0.02] border border-white/10 hover:border-white/20 focus:border-gold pl-10 pr-4 py-2.5 rounded-xl text-text-primary focus:outline-none transition-all placeholder:text-text-muted text-xs font-mono"
-                placeholder="Search Booking ID, Customer Name, Mobile, Movie..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
-            </div>
+      {error && (
+        <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl text-xs text-red-400 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
 
-            <div className="flex flex-wrap gap-3 items-center w-full md:w-auto text-[11px]">
-              <div className="flex items-center gap-1.5">
-                <span className="text-text-muted uppercase text-[9px] font-bold">Status:</span>
-                <select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  className="bg-white/[0.02] border border-white/10 px-3 py-2 rounded-xl text-text-primary focus:outline-none cursor-pointer"
+      {/* Search & Multi-Facet Filter Bar */}
+      <div className="bg-[#121215] border border-white/5 p-4 rounded-2xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+        <div className="relative lg:col-span-2">
+          <Search className="w-4 h-4 text-text-muted absolute left-3 top-2.5" />
+          <input
+            type="text"
+            placeholder="Search booking ID, customer name, mobile, movie..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="w-full bg-white/[0.02] border border-white/10 pl-9 pr-3 py-2 rounded-xl text-white focus:outline-none focus:border-gold"
+          />
+        </div>
+
+        <select
+          value={screenFilter}
+          onChange={(e) => setScreenFilter(e.target.value)}
+          className="bg-[#1A1A1E] border border-white/10 px-3 py-2 rounded-xl text-white focus:outline-none"
+        >
+          <option value="ALL">All Screens</option>
+          {screens.map((sc) => (
+            <option key={sc.id} value={sc.id}>{sc.name}</option>
+          ))}
+        </select>
+
+        <select
+          value={sourceFilter}
+          onChange={(e) => setSourceFilter(e.target.value)}
+          className="bg-[#1A1A1E] border border-white/10 px-3 py-2 rounded-xl text-white focus:outline-none"
+        >
+          <option value="ALL">All Channels (Online &amp; POS)</option>
+          <option value="ONLINE">Online Bookings</option>
+          <option value="POS">POS Counter Bookings</option>
+        </select>
+
+        <div className="flex gap-2">
+          <input
+            type="date"
+            value={dateFilter}
+            onChange={(e) => setDateFilter(e.target.value)}
+            className="flex-1 bg-[#1A1A1E] border border-white/10 px-2.5 py-2 rounded-xl text-white focus:outline-none"
+          />
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="bg-[#1A1A1E] border border-white/10 px-2.5 py-2 rounded-xl text-white focus:outline-none"
+          >
+            <option value="ALL">All Status</option>
+            <option value="CONFIRMED">Confirmed</option>
+            <option value="CANCELLED">Cancelled</option>
+            <option value="REFUNDED">Refunded</option>
+            <option value="PENDING">Pending</option>
+          </select>
+        </div>
+      </div>
+
+      {/* Bookings Ledger: Mobile Cards + Desktop Table */}
+      <div className="bg-[#121215] border border-white/5 rounded-2xl p-3 sm:p-5 shadow-xl">
+        {/* Mobile Booking Cards */}
+        <div className="md:hidden space-y-3">
+          {bookingsList.map((b) => (
+            <div key={b.id} className="bg-[#1A1A1E] border border-white/10 rounded-xl p-3.5 space-y-2.5 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <span className="font-mono font-bold text-gold block">{b.bookingNumber}</span>
+                  <span className="font-bold text-white block">{b.customerName}</span>
+                  <span className="text-[11px] text-text-muted font-mono">{b.customerMobile}</span>
+                </div>
+                <div className="text-right space-y-1">
+                  <span className={`inline-block px-2 py-0.5 rounded-full text-[9px] font-bold uppercase border ${
+                    b.status === "CONFIRMED"
+                      ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                      : b.status === "CANCELLED" || b.status === "REFUNDED"
+                      ? "bg-red-500/10 text-red-400 border-red-500/20"
+                      : "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                  }`}>
+                    {b.status}
+                  </span>
+                  <div className="font-mono font-bold text-gold text-sm">₹{Number(b.totalAmount || 0).toLocaleString("en-IN")}</div>
+                </div>
+              </div>
+              <div className="text-[11px] text-text-secondary border-t border-white/5 pt-2 flex flex-wrap justify-between gap-1">
+                <span><strong className="text-white">{b.movieTitle}</strong> • {b.screenName}</span>
+                <span className="font-mono text-gold">{b.showDate} {b.showTime}</span>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="font-mono text-white">Seats: <strong>{(b.seats || []).join(", ") || "Assigned"}</strong> ({b.ticketCount})</span>
+                <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase ${
+                  b.source === "POS" ? "bg-amber-500/15 text-amber-300" : "bg-sky-500/15 text-sky-300"
+                }`}>
+                  {b.source} · {b.paymentMethod}
+                </span>
+              </div>
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedBooking(b)}
+                  className="flex-1 py-2 bg-white/5 hover:bg-white/10 text-white rounded-lg text-[11px] font-bold cursor-pointer"
                 >
-                  <option value="All" className="bg-[#0A0A0B]">All Bookings</option>
-                  <option value="Settled" className="bg-[#0A0A0B]">Settled / Paid</option>
-                  <option value="Pending" className="bg-[#0A0A0B]">Pending Gateway</option>
-                  <option value="Cancelled" className="bg-[#0A0A0B]">Cancelled / Released</option>
-                </select>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <span className="text-text-muted uppercase text-[9px] font-bold">Show Date:</span>
-                <select
-                  value={dateFilter}
-                  onChange={(e) => setDateFilter(e.target.value)}
-                  className="bg-white/[0.02] border border-white/10 px-3 py-2 rounded-xl text-text-primary focus:outline-none cursor-pointer"
-                >
-                  <option value="" className="bg-[#0A0A0B]">All Dates</option>
-                  <option value="Today" className="bg-[#0A0A0B]">Today</option>
-                  <option value="Tomorrow" className="bg-[#0A0A0B]">Tomorrow</option>
-                </select>
+                  Details
+                </button>
+                {b.status === "CONFIRMED" && (
+                  <button
+                    type="button"
+                    onClick={() => setCancelTarget(b)}
+                    className="flex-1 py-2 bg-red-500/10 hover:bg-red-500 hover:text-black text-red-400 rounded-lg text-[11px] font-bold cursor-pointer"
+                  >
+                    Cancel / Refund
+                  </button>
+                )}
               </div>
             </div>
-          </div>
+          ))}
+        </div>
 
-          {/* Active Bookings List Table */}
-          <div className="bg-[#121215] border border-white/5 rounded-2xl p-6 shadow-xl">
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead>
-                  <tr className="text-text-secondary border-b border-white/5">
-                    <th className="pb-3.5 font-bold uppercase tracking-wider text-[10px]">Booking Code</th>
-                    <th className="pb-3.5 font-bold uppercase tracking-wider text-[10px]">Customer</th>
-                    <th className="pb-3.5 font-bold uppercase tracking-wider text-[10px]">Movie Film</th>
-                    <th className="pb-3.5 font-bold uppercase tracking-wider text-[10px]">Timing Slot</th>
-                    <th className="pb-3.5 font-bold uppercase tracking-wider text-[10px]">Booked Seats</th>
-                    <th className="pb-3.5 font-bold uppercase tracking-wider text-[10px]">Gross Cost</th>
-                    <th className="pb-3.5 font-bold uppercase tracking-wider text-[10px]">Booking Status</th>
-                    <th className="pb-3.5 font-bold uppercase tracking-wider text-[10px] text-right">Quick Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {filteredBookings.map((b) => (
-                    <tr key={b.id} className="hover:bg-white/[0.01] transition-colors">
-                      <td className="py-4 font-mono font-semibold text-gold">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedBooking(b)}
-                          className="hover:underline font-mono font-semibold text-gold text-left bg-transparent border-0 cursor-pointer"
-                        >
-                          {b.id}
-                        </button>
-                      </td>
-                      <td className="py-4">
-                        <div className="space-y-0.5 text-left">
-                          <strong className="text-text-primary text-[11px] block">{b.userName || "Premium Member"}</strong>
-                          <span className="text-text-muted font-mono block text-[9px]">{b.userEmail || "guest@cinevenue.com"}</span>
-                        </div>
-                      </td>
-                      <td className="py-4 font-bold text-text-primary">{b.movieTitle}</td>
-                      <td className="py-4 font-mono text-text-secondary">{b.timeSlot}</td>
-                      <td className="py-4">
-                        <div className="flex gap-1 flex-wrap">
-                          {b.seats.map((seat) => (
-                            <span
-                              key={seat}
-                              className="px-1.5 py-0.5 rounded bg-white/5 text-[9px] font-mono text-text-secondary font-bold"
-                            >
-                              {seat}
-                            </span>
-                          ))}
-                        </div>
-                      </td>
-                      <td className="py-4 font-mono font-bold text-text-primary">₹{b.totalPrice}</td>
-                      <td className="py-4">
-                        {b.status === "Settled" && (
-                          <span className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
-                            Active / Paid
-                          </span>
-                        )}
-                        {b.status === "Pending" && (
-                          <span className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full">
-                            Pending
-                          </span>
-                        )}
-                        {b.status === "Cancelled" && (
-                          <span className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider text-red-400 bg-red-500/10 border border-red-500/20 px-2 py-0.5 rounded-full">
-                            Cancelled
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-4 text-right">
-                        <div className="flex justify-end gap-1.5">
-                          <button
-                            onClick={() => setSelectedBooking(b)}
-                            className="px-2 py-1 bg-white/5 hover:bg-white/10 text-text-primary rounded uppercase font-bold text-[9px] border border-white/5 cursor-pointer"
-                          >
-                            Details
-                          </button>
-                          {b.status !== "Cancelled" && (
-                            <button
-                              onClick={() => handleCancelBooking(b.id)}
-                              className="px-2 py-1 bg-red-500/5 hover:bg-red-500 hover:text-black text-red-400 rounded uppercase font-bold text-[9px] border border-red-500/10 cursor-pointer transition-colors"
-                            >
-                              Cancel
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        {/* Desktop Table View */}
+        <div className="hidden md:block overflow-x-auto">
+        <table className="w-full text-xs text-left min-w-[1050px]">
+          <thead>
+            <tr className="text-text-secondary border-b border-white/10 uppercase text-[10px]">
+              <th className="pb-3 font-bold">Booking ID</th>
+              <th className="pb-3 font-bold">Customer &amp; Mobile</th>
+              <th className="pb-3 font-bold">Movie &amp; Screen</th>
+              <th className="pb-3 font-bold">Show Date &amp; Time</th>
+              <th className="pb-3 font-bold">Seats (Qty)</th>
+              <th className="pb-3 font-bold">Amount</th>
+              <th className="pb-3 font-bold">Payment / Source</th>
+              <th className="pb-3 font-bold">Status</th>
+              <th className="pb-3 font-bold text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/5">
+            {bookingsList.map((b) => (
+              <tr key={b.id} className="hover:bg-white/[0.02]">
+                <td className="py-3.5 font-mono font-bold text-gold">{b.bookingNumber}</td>
+                <td className="py-3.5">
+                  <div className="font-bold text-white">{b.customerName}</div>
+                  <div className="text-[10px] text-text-muted font-mono">{b.customerMobile}</div>
+                </td>
+                <td className="py-3.5">
+                  <div className="font-semibold text-white">{b.movieTitle}</div>
+                  <div className="text-[10px] text-text-secondary">{b.screenName}</div>
+                </td>
+                <td className="py-3.5 text-text-secondary">
+                  <div>{b.showDate || new Date(b.bookingDate).toLocaleDateString()}</div>
+                  <div className="text-[10px] font-mono text-gold">{b.showTime}</div>
+                </td>
+                <td className="py-3.5 font-mono">
+                  <span className="text-white font-semibold">{(b.seats || []).join(", ") || "Assigned"}</span>
+                  <span className="text-[10px] text-text-muted ml-1">({b.ticketCount})</span>
+                </td>
+                <td className="py-3.5 font-mono font-bold text-gold">₹{Number(b.totalAmount || 0).toLocaleString("en-IN")}</td>
+                <td className="py-3.5">
+                  <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase mr-1 ${
+                    b.source === "POS"
+                      ? "bg-amber-500/15 text-amber-300 border border-amber-500/20"
+                      : "bg-sky-500/15 text-sky-300 border border-sky-500/20"
+                  }`}>
+                    {b.source}
+                  </span>
+                  <span className="text-[10px] text-text-muted block mt-0.5">{b.paymentMethod}</span>
+                </td>
+                <td className="py-3.5">
+                  <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase border ${
+                    b.status === "CONFIRMED"
+                      ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                      : b.status === "CANCELLED" || b.status === "REFUNDED"
+                      ? "bg-red-500/10 text-red-400 border-red-500/20"
+                      : "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                  }`}>
+                    {b.status}
+                  </span>
+                </td>
+                <td className="py-3.5 text-right space-x-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBooking(b)}
+                    className="px-2 py-1 bg-white/5 hover:bg-white/10 text-white rounded text-[10px] font-bold cursor-pointer"
+                  >
+                    Details
+                  </button>
+                  {b.status === "CONFIRMED" && (
+                    <button
+                      type="button"
+                      onClick={() => setCancelTarget(b)}
+                      className="px-2 py-1 bg-red-500/10 hover:bg-red-500 hover:text-black text-red-400 rounded text-[10px] font-bold cursor-pointer"
+                    >
+                      Cancel / Refund
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        </div>
+
+        {!loading && bookingsList.length === 0 && (
+          <div className="text-center py-12 text-text-muted space-y-2">
+            <Ticket className="w-10 h-10 mx-auto opacity-20" />
+            <p className="text-xs">No bookings found for the selected filters.</p>
+          </div>
+        )}
+      </div>
+
+      {/* Booking Details Modal */}
+      {selectedBooking && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-[#121215] border border-white/10 rounded-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-white/5 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-white font-mono">{selectedBooking.bookingNumber}</h3>
+                <p className="text-[11px] text-text-secondary">
+                  Booked {new Date(selectedBooking.bookingDate).toLocaleString()} ({selectedBooking.source})
+                </p>
+              </div>
+              <button type="button" onClick={() => setSelectedBooking(null)} className="text-text-muted hover:text-white cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            {filteredBookings.length === 0 && (
-              <div className="text-center py-16 text-text-muted space-y-2">
-                <Ticket className="w-12 h-12 mx-auto opacity-10" />
-                <p className="text-xs">No active bookings found matching your search.</p>
-              </div>
-            )}
-          </div>
-        </>
-      ) : (
-        /* REFUND CLAIMS TAB VIEW */
-        <div className="bg-[#121215] border border-white/5 rounded-2xl p-6 shadow-xl space-y-6">
-          <div className="border-b border-white/5 pb-4 text-left">
-            <h3 className="text-sm font-bold text-white uppercase tracking-wide">Customer Refund & Claims Dashboard</h3>
-            <p className="text-[11px] text-text-secondary mt-0.5">Approve ticket cancellation compensation claim logs</p>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead>
-                <tr className="text-text-secondary border-b border-white/5">
-                  <th className="pb-3.5 font-bold uppercase tracking-wider text-[10px]">Claim ID</th>
-                  <th className="pb-3.5 font-bold uppercase tracking-wider text-[10px]">Booking Code</th>
-                  <th className="pb-3.5 font-bold uppercase tracking-wider text-[10px]">Customer Name</th>
-                  <th className="pb-3.5 font-bold uppercase tracking-wider text-[10px]">Movie Film</th>
-                  <th className="pb-3.5 font-bold uppercase tracking-wider text-[10px]">Claim Amount</th>
-                  <th className="pb-3.5 font-bold uppercase tracking-wider text-[10px]">Reason justification</th>
-                  <th className="pb-3.5 font-bold uppercase tracking-wider text-[10px] text-right">Refund Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/5">
-                {refundClaims.map((claim) => (
-                  <tr key={claim.id} className="hover:bg-white/[0.01] transition-colors">
-                    <td className="py-4 font-mono font-semibold text-text-muted">{claim.id}</td>
-                    <td className="py-4 font-mono font-semibold text-gold">{claim.bookingId}</td>
-                    <td className="py-4 font-bold text-text-primary">{claim.customerName}</td>
-                    <td className="py-4 text-text-secondary">{claim.movieTitle} ({claim.showTime})</td>
-                    <td className="py-4 font-mono font-bold text-gold">₹{claim.amount}</td>
-                    <td className="py-4 text-text-muted max-w-xs truncate leading-relaxed" title={claim.reason}>{claim.reason}</td>
-                    <td className="py-4 text-right">
-                      {claim.status === "Pending" ? (
-                        <div className="flex justify-end gap-1.5">
-                          <button
-                            onClick={() => handleApproveRefund(claim.id, claim.bookingId)}
-                            className="px-2.5 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-black rounded font-bold uppercase text-[9px] border-0 cursor-pointer"
-                          >
-                            Approve Refund
-                          </button>
-                          <button
-                            onClick={() => handleRejectRefund(claim.id)}
-                            className="px-2.5 py-1.5 bg-red-500/10 hover:bg-red-500 hover:text-black text-red-400 rounded font-bold uppercase text-[9px] border border-red-500/10 cursor-pointer"
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      ) : (
-                        <span className={`inline-flex items-center gap-1 text-[8px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full ${
-                          claim.status === "Approved" ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" : "bg-red-500/10 text-red-400 border border-red-500/20"
-                        }`}>
-                          {claim.status}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="grid grid-cols-2 gap-3 bg-black/30 p-4 rounded-xl border border-white/5">
+              <div><span className="text-text-muted block">Customer</span><strong className="text-white">{selectedBooking.customerName}</strong></div>
+              <div><span className="text-text-muted block">Mobile</span><strong className="text-white font-mono">{selectedBooking.customerMobile}</strong></div>
+              <div><span className="text-text-muted block">Movie</span><strong className="text-white">{selectedBooking.movieTitle}</strong></div>
+              <div><span className="text-text-muted block">Screen</span><strong className="text-gold">{selectedBooking.screenName}</strong></div>
+              <div><span className="text-text-muted block">Show Timing</span><strong className="text-white">{selectedBooking.showDate} {selectedBooking.showTime}</strong></div>
+              <div><span className="text-text-muted block">Seats ({selectedBooking.ticketCount})</span><strong className="text-gold font-mono">{(selectedBooking.seats || []).join(", ")}</strong></div>
+              <div><span className="text-text-muted block">Payment Method</span><strong className="text-white">{selectedBooking.paymentMethod}</strong></div>
+              <div><span className="text-text-muted block">Total Paid</span><strong className="text-emerald-400 font-mono">₹{selectedBooking.totalAmount}</strong></div>
+            </div>
           </div>
         </div>
       )}
 
-      {/* DETAILED BOOKING DIALOG OVERLAY */}
-      {selectedBooking && (
-        <div className="fixed inset-0 bg-[#0A0A0B]/90 backdrop-blur-md z-50 flex items-center justify-center p-4">
-          <div className="bg-[#121215] border border-white/5 rounded-3xl overflow-hidden max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl relative animate-[fadeIn_0.2s_ease-out] text-left">
-            {/* Close Button */}
-            <button
-              onClick={() => setSelectedBooking(null)}
-              className="absolute top-4 right-4 z-10 p-2 rounded-full bg-black/60 hover:bg-black text-text-secondary hover:text-white transition-all cursor-pointer border-0"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            {/* Header Title block */}
-            <div className="p-6 md:p-8 border-b border-white/5 space-y-1">
-              <span className="text-[10px] text-gold font-mono font-bold uppercase tracking-wider">CineVenue Core Ledger Verification</span>
-              <h3 className="text-base font-bold text-white font-display">
-                Voucher ID: <span className="font-mono text-gold">{selectedBooking.id}</span>
-              </h3>
+      {/* Cancel / Refund Confirmation Modal (Security Code Enabled for Managers) */}
+      {cancelTarget && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <form onSubmit={handleConfirmCancelRefund} className="bg-[#121215] border border-red-500/30 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4 text-xs">
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-red-400" />
+              Cancel / Refund Booking {cancelTarget.bookingNumber}
+            </h3>
+            <p className="text-text-secondary">
+              Cancelling releases seats <strong>{(cancelTarget.seats || []).join(", ")}</strong> back into live inventory across POS and Online booking.
+            </p>
+            <label className="flex items-center gap-2 text-white cursor-pointer">
+              <input type="checkbox" checked={refundEnabled} onChange={(e) => setRefundEnabled(e.target.checked)} />
+              Mark payment (₹{cancelTarget.totalAmount}) as REFUNDED
+            </label>
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold uppercase text-text-secondary">Cancellation Reason</label>
+              <input
+                type="text"
+                required
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                className="w-full bg-black/40 border border-white/10 px-3 py-2 rounded-xl text-white"
+              />
             </div>
-
-            {/* Content info layout */}
-            <div className="p-6 md:p-8 space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                <div className="space-y-4">
-                  <h4 className="font-bold text-white uppercase text-[10px] tracking-wider border-b border-white/5 pb-1.5 flex items-center gap-1.5">
-                    <User className="w-4 h-4 text-gold" />
-                    <span>Customer Details</span>
-                  </h4>
-                  <div className="space-y-2 text-[11px]">
-                    <div className="flex justify-between"><span className="text-text-muted">Full Name:</span><strong className="text-white">{selectedBooking.userName || "Premium Member"}</strong></div>
-                    <div className="flex justify-between"><span className="text-text-muted">Email address:</span><strong className="text-white font-mono">{selectedBooking.userEmail || "guest@cinevenue.com"}</strong></div>
-                    <div className="flex justify-between"><span className="text-text-muted">Mobile phone:</span><strong className="text-white font-mono">{selectedBooking.mobileNumber || "+91 98765 43210"}</strong></div>
-                  </div>
-                </div>
-
-                <div className="space-y-4">
-                  <h4 className="font-bold text-white uppercase text-[10px] tracking-wider border-b border-white/5 pb-1.5 flex items-center gap-1.5">
-                    <Film className="w-4 h-4 text-gold" />
-                    <span>Screening & Tickets</span>
-                  </h4>
-                  <div className="space-y-2 text-[11px]">
-                    <div className="flex justify-between"><span className="text-text-muted">Movie Title:</span><strong className="text-white">{selectedBooking.movieTitle}</strong></div>
-                    <div className="flex justify-between"><span className="text-text-muted">Showtime Slot:</span><strong className="text-white font-mono">{selectedBooking.timeSlot}</strong></div>
-                    <div className="flex justify-between"><span className="text-text-muted">Screen Hall:</span><strong className="text-white">Audi 1 (IMAX)</strong></div>
-                    <div className="flex justify-between"><span className="text-text-muted">Booked Date:</span><strong className="text-white font-mono">{selectedBooking.date}</strong></div>
-                  </div>
-                </div>
+            {!isOwner && (
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold uppercase text-amber-400">
+                  Manager Shift Security Code (Required for Refunds/Cancellations)
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Enter Super Admin / Owner shift code (e.g. ABCD-EFGH)"
+                  value={securityCodeInput}
+                  onChange={(e) => setSecurityCodeInput(e.target.value)}
+                  className="w-full bg-black/60 border border-amber-500/30 px-3 py-2 rounded-xl text-gold font-mono uppercase"
+                />
               </div>
-
-              {/* Seats and pricing categories */}
-              <div className="p-4 bg-white/[0.01] border border-white/5 rounded-xl space-y-4">
-                <div className="flex justify-between items-center">
-                  <span className="font-bold text-white uppercase text-[10px] tracking-wider">Assigned Seat row layout</span>
-                  <div className="flex gap-1">
-                    {selectedBooking.seats.map(s => (
-                      <span key={s} className="px-2 py-0.5 rounded bg-gold/10 border border-gold/20 text-gold text-[10px] font-mono font-bold">
-                        {s}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="border-t border-white/5 pt-3 grid grid-cols-2 gap-4 text-[11px]">
-                  <div>
-                    <span className="text-text-muted block">PAYMENT METHOD</span>
-                    <strong className="text-white uppercase">Cashfree Payment Gateway</strong>
-                  </div>
-                  <div>
-                    <span className="text-text-muted block">TOTAL GROSS AMOUNT</span>
-                    <strong className="text-gold font-mono text-xs">₹{selectedBooking.totalPrice}.00 (Incl. Taxes)</strong>
-                  </div>
-                </div>
-              </div>
-
-              {/* Action Controls Deck */}
-              <div className="border-t border-white/5 pt-4 flex flex-col sm:flex-row justify-between items-center gap-3">
-                <div className="flex gap-1.5">
-                  <button
-                    onClick={() => handleResendNotification(selectedBooking, "Email")}
-                    className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-white border border-white/5 flex items-center gap-1.5 uppercase font-bold text-[9px]"
-                    title="Resend Email"
-                  >
-                    <Mail className="w-3.5 h-3.5 text-gold" />
-                    <span>Resend Email</span>
-                  </button>
-                  <button
-                    onClick={() => handleResendNotification(selectedBooking, "SMS")}
-                    className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-white border border-white/5 flex items-center gap-1.5 uppercase font-bold text-[9px]"
-                    title="Resend SMS"
-                  >
-                    <Phone className="w-3.5 h-3.5 text-gold" />
-                    <span>Resend SMS</span>
-                  </button>
-                </div>
-
-                <div className="flex gap-1.5">
-                  <button
-                    onClick={() => handleReprintTicket(selectedBooking)}
-                    className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-white border border-white/5 flex items-center gap-1.5 uppercase font-bold text-[9px]"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>Reprint</span>
-                  </button>
-                  <button
-                    onClick={() => handleDownloadTicket(selectedBooking)}
-                    className="p-2 rounded-xl bg-[#0A0A0B] hover:bg-black text-white border border-white/10 flex items-center gap-1.5 uppercase font-bold text-[9px]"
-                  >
-                    <Download className="w-3.5 h-3.5 text-gold" />
-                    <span>Download Ticket</span>
-                  </button>
-                  {selectedBooking.status !== "Cancelled" && (
-                    <button
-                      onClick={() => handleCancelBooking(selectedBooking.id)}
-                      className="p-2 rounded-xl bg-red-500/10 hover:bg-red-500 hover:text-black text-red-400 border border-red-500/10 uppercase font-bold text-[9px]"
-                    >
-                      Cancel Booking
-                    </button>
-                  )}
-                </div>
-              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setCancelTarget(null)} className="px-3 py-1.5 bg-white/5 rounded-lg text-white cursor-pointer">
+                Close
+              </button>
+              <button
+                type="submit"
+                disabled={cancelling}
+                className="px-4 py-1.5 bg-red-600 hover:bg-red-500 text-white font-bold rounded-lg cursor-pointer"
+              >
+                {cancelling ? "Processing..." : "Confirm Cancel / Refund"}
+              </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
     </div>

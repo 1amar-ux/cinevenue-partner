@@ -4,6 +4,7 @@ import { Movie, MovieSchedule } from "../../../../types";
 import AddShow from "./AddShow";
 
 interface ShowsProps {
+  theatreId?: number | string;
   theatreName: string;
   schedules: MovieSchedule[];
   movies: Movie[];
@@ -12,6 +13,7 @@ interface ShowsProps {
 }
 
 export default function Shows({
+  theatreId,
   theatreName,
   schedules,
   movies,
@@ -50,6 +52,7 @@ export default function Shows({
 
       {isAdding ? (
         <AddShow
+          theatreId={theatreId}
           theatreName={theatreName}
           movies={movies}
           onSave={handleAddSubmit}
@@ -69,7 +72,43 @@ export default function Shows({
               <p className="text-[10px] text-text-muted">Click "Create Show Schedule" above to publish one.</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            {/* Mobile Schedule Cards */}
+            <div className="md:hidden space-y-3">
+              {activeSchedules.map((sch) => (
+                <div key={sch.id} className="bg-[#1A1A1E] border border-white/10 rounded-xl p-3.5 space-y-2 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-mono text-[10px] text-text-muted block">{sch.id}</span>
+                      <span className="font-bold text-text-primary flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-gold shrink-0" />
+                        <span className="truncate">{sch.movieTitle}</span>
+                      </span>
+                    </div>
+                    <button
+                      onClick={() => {
+                        if (confirm(`Confirm deletion of ${sch.movieTitle} show at ${sch.timeSlot}?`)) {
+                          onDeleteSchedule(sch.id);
+                        }
+                      }}
+                      className="p-2 rounded-lg bg-red-500/10 hover:bg-red-500 hover:text-black text-red-400 border border-red-500/10 cursor-pointer shrink-0"
+                      title="Delete show schedule"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap justify-between gap-2 pt-2 border-t border-white/5 font-mono text-[11px]">
+                    <span className="text-text-secondary flex items-center gap-1">
+                      <Clock className="w-3 h-3 text-gold" /> {sch.timeSlot}
+                    </span>
+                    <span className="text-gold font-bold">₹{sch.pricePerSeat}</span>
+                    <span className="font-sans text-text-muted">{sch.bookingWindow || "Starts 48h before"}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
                   <tr className="text-text-secondary border-b border-white/5">
@@ -110,6 +149,7 @@ export default function Shows({
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </div>
       )}

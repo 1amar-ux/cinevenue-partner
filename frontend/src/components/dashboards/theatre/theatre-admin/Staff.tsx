@@ -31,7 +31,7 @@ export interface StaffMember {
   name: string;
   email: string;
   mobile?: string;
-  role: "THEATRE_MANAGER" | "FLOOR_MANAGER" | "CASHIER" | "TICKET_CHECKER";
+  role: "THEATRE_OWNER" | "THEATRE_MANAGER" | "SCREEN_MANAGER" | "FLOOR_MANAGER" | "CASHIER" | "TICKET_CHECKER";
   designation?: string;
   department?: string;
   status: "ACTIVE" | "INACTIVE";
@@ -75,15 +75,24 @@ export default function Staff({ theatreId, mode = "all" }: StaffProps) {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [selectedStaff, setSelectedStaff] = useState<StaffMember | null>(null);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [screensList, setScreensList] = useState<Array<{ id: string; name: string }>>([]);
+  const [secCodes, setSecCodes] = useState<any[]>([]);
+  const [secLogs, setSecLogs] = useState<any[]>([]);
+  const [secManagerId, setSecManagerId] = useState('');
+  const [secShift, setSecShift] = useState('MORNING');
+  const [secHours, setSecHours] = useState(8);
+  const [newPlainCode, setNewPlainCode] = useState<string | null>(null);
 
   // Form Fields
+  const [formEmployeeId, setFormEmployeeId] = useState("");
   const [formName, setFormName] = useState("");
   const [formEmail, setFormEmail] = useState("");
   const [formMobile, setFormMobile] = useState("");
-  const [formRole, setFormRole] = useState<"THEATRE_MANAGER" | "FLOOR_MANAGER" | "CASHIER" | "TICKET_CHECKER">("TICKET_CHECKER");
-  const [formDesignation, setFormDesignation] = useState("Turnstile Usher");
+  const [formRole, setFormRole] = useState<string>("BOOKING_EXECUTIVE");
+  const [formDesignation, setFormDesignation] = useState("Booking Counter Executive");
   const [formDepartment, setFormDepartment] = useState("Operations");
   const [formShift, setFormShift] = useState<"MORNING" | "MATINEE" | "EVENING" | "NIGHT">("MORNING");
+  const [formWorkingHours, setFormWorkingHours] = useState("09:30 - 18:30");
   const [formCounter, setFormCounter] = useState<string>("");
   const [formScreen, setFormScreen] = useState<string>("");
 
@@ -91,14 +100,19 @@ export default function Staff({ theatreId, mode = "all" }: StaffProps) {
     setLoading(true);
     setError(null);
     try {
-      const [staffData, shiftsData, activityData] = await Promise.all([
+      const [staffData, shiftsData, activityData, screensRes, secRes] = await Promise.all([
         theatreOperationsService.getStaffRoster(theatreId),
         theatreOperationsService.getStaffShifts(theatreId),
-        theatreOperationsService.getStaffActivity(theatreId)
+        theatreOperationsService.getStaffActivity(theatreId),
+        theatreOperationsService.getTheatreScreens(theatreId).catch(() => ({ screens: [] })),
+        theatreOperationsService.getSecurityCodes(theatreId).catch(() => ({ codes: [], logs: [] }))
       ]);
       setStaffList(staffData?.staff || []);
       setShiftsList(shiftsData?.shifts || []);
       setActivityList(activityData?.activity || []);
+      setScreensList(screensRes?.screens || []);
+      setSecCodes(secRes?.codes || []);
+      setSecLogs(secRes?.logs || []);
     } catch (err: any) {
       setError(err?.message || "Failed to load workforce roster.");
     } finally {
@@ -117,6 +131,7 @@ export default function Staff({ theatreId, mode = "all" }: StaffProps) {
     setActionLoading(true);
     try {
       await theatreOperationsService.addStaffMember(theatreId, {
+        employeeId: formEmployeeId.trim() || undefined,
         name: formName.trim(),
         email: formEmail.trim(),
         mobile: formMobile.trim(),
@@ -124,11 +139,14 @@ export default function Staff({ theatreId, mode = "all" }: StaffProps) {
         designation: formDesignation,
         department: formDepartment,
         shift: formShift,
+        workingHours: formWorkingHours,
         assignedCounter: formCounter || null,
-        assignedScreen: formScreen || null
+        assignedScreen: formScreen || null,
+        assignedScreens: formScreen ? [formScreen] : ["ALL"]
       });
 
       setIsAddModalOpen(false);
+      setFormEmployeeId("");
       setFormName("");
       setFormEmail("");
       setFormMobile("");
@@ -294,6 +312,15 @@ export default function Staff({ theatreId, mode = "all" }: StaffProps) {
             >
               Role & Permissions Matrix
             </button>
+            <button
+              onClick={() => setActiveSubTab("security")}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 flex items-center gap-1.5 ${
+                activeSubTab === "security" ? "bg-gold text-zinc-950 shadow-md shadow-gold/20" : "bg-zinc-900 text-zinc-400 hover:text-white"
+              }`}
+            >
+              <Key className="w-3.5 h-3.5" />
+              Security Codes ({secCodes.length})
+            </button>
           </>
         )}
 
@@ -404,8 +431,54 @@ export default function Staff({ theatreId, mode = "all" }: StaffProps) {
             </select>
           </div>
 
-          {/* Directory Table */}
-          <div className="bg-[#121215] border border-zinc-800 rounded-2xl overflow-hidden shadow-xl">
+          {/* Directory: Mobile Cards + Desktop Table */}
+          <div className="md:hidden space-y-3">
+            {loading ? (
+              <div className="py-8 text-center text-zinc-500 text-xs">Loading workforce roster...</div>
+            ) : filteredStaff.length === 0 ? (
+              <div className="py-8 text-center text-zinc-500 text-xs">No employees found matching filter.</div>
+            ) : (
+              filteredStaff.map((staff) => (
+                <div key={staff.id} className="bg-[#121215] border border-zinc-800 rounded-2xl p-4 space-y-2.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-white truncate">{staff.name}</div>
+                      <div className="text-[11px] text-zinc-400 truncate">{staff.email}</div>
+                    </div>
+                    <button
+                      onClick={() => handleToggleStatus(staff)}
+                      disabled={actionLoading}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                        staff.status === "ACTIVE"
+                          ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
+                          : "bg-zinc-800 text-zinc-400 border-zinc-700"
+                      }`}
+                    >
+                      {staff.status}
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-2 text-[11px] text-zinc-300 border-t border-zinc-800/80 pt-2">
+                    <span className="px-2 py-0.5 rounded bg-gold/10 text-gold font-bold">{staff.role.replace("_", " ")}</span>
+                    <span className="px-2 py-0.5 rounded bg-white/5 text-zinc-300">
+                      {staff.assignedCounter || staff.assignedScreen || "General Duty"}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-white/5 text-zinc-400 font-mono">
+                      {staff.shift || "MORNING"}
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => handleToggleStatus(staff)}
+                    disabled={actionLoading}
+                    className="w-full py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold border border-zinc-700 cursor-pointer"
+                  >
+                    {staff.status === "ACTIVE" ? "Deactivate Account" : "Activate Account"}
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden md:block bg-[#121215] border border-zinc-800 rounded-2xl overflow-hidden shadow-xl">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-zinc-900/60 text-zinc-400 uppercase tracking-wider font-semibold border-b border-zinc-800">
@@ -679,11 +752,25 @@ export default function Staff({ theatreId, mode = "all" }: StaffProps) {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
+            <div className="p-4 rounded-xl bg-gold/10 border border-gold/30 space-y-2 text-xs">
+              <span className="font-bold text-gold uppercase tracking-wider block text-[11px]">Theatre Owner</span>
+              <p className="text-zinc-300 text-[11px] leading-relaxed">
+                Full administrative authority across all screens, bank accounts, financial settlements, staff appointments, and global multi-screen configurations.
+              </p>
+            </div>
+
             <div className="p-4 rounded-xl bg-purple-500/5 border border-purple-500/20 space-y-2 text-xs">
-              <span className="font-bold text-purple-300 uppercase tracking-wider block text-[11px]">General Manager</span>
+              <span className="font-bold text-purple-300 uppercase tracking-wider block text-[11px]">Theatre Manager</span>
               <p className="text-zinc-400 text-[11px] leading-relaxed">
-                Operations oversight, show scheduling, staff management, and viewing authorized revenue totals. Blocked from owner bank payout configuration.
+                Operations oversight across all assigned screens, show scheduling, staff rosters, and viewing authorized revenue totals. Blocked from owner bank payout configuration.
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-cyan-500/5 border border-cyan-500/20 space-y-2 text-xs">
+              <span className="font-bold text-cyan-300 uppercase tracking-wider block text-[11px]">Screen Manager</span>
+              <p className="text-zinc-400 text-[11px] leading-relaxed">
+                Dedicated auditorium manager restricted strictly to assigned screen. Can view relevant show schedules and manage screen layout/maintenance only.
               </p>
             </div>
 
@@ -727,8 +814,9 @@ export default function Staff({ theatreId, mode = "all" }: StaffProps) {
               activityList.map((act) => (
                 <div key={act.id} className="p-3 rounded-xl bg-zinc-900 border border-zinc-800/60 flex items-center justify-between text-xs">
                   <div>
-                    <span className="font-bold text-gold">{act.staffName}</span>
+                    <span className="font-bold text-gold">{act.actor || act.staffName}</span>
                     <span className="text-zinc-300 ml-2">{act.action}</span>
+                    {act.details && <p className="text-[11px] text-zinc-400 mt-0.5">{act.details}</p>}
                   </div>
                   <span className="text-[10px] text-zinc-500 font-mono">{new Date(act.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
                 </div>
@@ -739,11 +827,145 @@ export default function Staff({ theatreId, mode = "all" }: StaffProps) {
       )}
 
       {/* =========================================================================
+          VIEW 6: SECURITY CODE ALLOCATION & VERIFICATION AUDIT
+          ========================================================================= */}
+      {activeSubTab === "security" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="bg-[#121215] border border-zinc-800 rounded-2xl p-5 space-y-4 text-xs h-fit">
+            <h3 className="text-sm font-bold text-white flex items-center gap-2 border-b border-zinc-800 pb-2">
+              <Key className="w-4 h-4 text-gold" />
+              Issue Shift Security Code
+            </h3>
+            <div className="space-y-1">
+              <label className="text-zinc-400 font-semibold block">Target Manager</label>
+              <select
+                value={secManagerId}
+                onChange={(e) => setSecManagerId(e.target.value)}
+                className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-white"
+              >
+                <option value="">-- Select Manager --</option>
+                {staffList.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.role})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-zinc-400 font-semibold block mb-1">Shift</label>
+                <select
+                  value={secShift}
+                  onChange={(e) => setSecShift(e.target.value)}
+                  className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-white"
+                >
+                  <option value="MORNING">Morning</option>
+                  <option value="AFTERNOON">Afternoon</option>
+                  <option value="EVENING">Evening</option>
+                  <option value="NIGHT">Night</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-zinc-400 font-semibold block mb-1">Valid Hours</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={72}
+                  value={secHours}
+                  onChange={(e) => setSecHours(Number(e.target.value))}
+                  className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-white"
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!secManagerId) return alert("Select a manager first");
+                const mgr = staffList.find((m) => m.id === secManagerId);
+                try {
+                  const data = await theatreOperationsService.allocateSecurityCode(theatreId, {
+                    managerId: secManagerId,
+                    managerName: mgr?.name,
+                    managerEmail: mgr?.email,
+                    employeeId: mgr?.employeeCode,
+                    shift: secShift,
+                    expiresInHours: secHours,
+                    singleUse: true
+                  });
+                  setNewPlainCode(data.securityCode);
+                  fetchData();
+                } catch (err: any) {
+                  alert(err.message);
+                }
+              }}
+              className="w-full py-2.5 bg-gold hover:bg-gold/90 text-black font-bold rounded-xl cursor-pointer"
+            >
+              Generate One-Time Security Code
+            </button>
+            {newPlainCode && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 space-y-1">
+                <div className="text-[10px] font-bold text-amber-300 uppercase">Copy Now (Shown Once Only)</div>
+                <div className="font-mono text-base font-bold text-gold tracking-widest">{newPlainCode}</div>
+              </div>
+            )}
+          </div>
+
+          <div className="bg-[#121215] border border-zinc-800 rounded-2xl p-5 lg:col-span-2 space-y-4 text-xs">
+            <h3 className="text-sm font-bold text-white border-b border-zinc-800 pb-2">
+              Allocated Shift Security Codes &amp; Verification Logs
+            </h3>
+            <div className="space-y-2 max-h-56 overflow-y-auto">
+              {secCodes.map((c) => (
+                <div key={c.id} className="p-3 bg-zinc-900 border border-zinc-800 rounded-xl flex items-center justify-between">
+                  <div>
+                    <div className="font-bold text-white">
+                      {c.managerName} <span className="font-mono text-gold ml-1">{c.codeHint}</span>
+                      <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-emerald-400">{c.status}</span>
+                    </div>
+                    <div className="text-[10px] text-zinc-400">
+                      Shift: {c.shift} • Expires: {new Date(c.expiresAt).toLocaleString()}
+                    </div>
+                  </div>
+                  {c.status === "ACTIVE" && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await theatreOperationsService.revokeSecurityCode(theatreId, c.id, "Revoked by Theatre Owner");
+                        fetchData();
+                      }}
+                      className="px-2.5 py-1 bg-red-500/10 text-red-400 rounded font-bold text-[10px] cursor-pointer"
+                    >
+                      Revoke
+                    </button>
+                  )}
+                </div>
+              ))}
+              {secCodes.length === 0 && <p className="text-zinc-500 py-4 text-center">No security codes issued yet.</p>}
+            </div>
+
+            {secLogs.length > 0 && (
+              <div className="border-t border-zinc-800 pt-3 space-y-1.5 max-h-40 overflow-y-auto">
+                <div className="text-[10px] font-bold uppercase text-zinc-400">Recent Verification Logs</div>
+                {secLogs.map((l) => (
+                  <div key={l.id} className="text-[11px] bg-zinc-950 px-3 py-1.5 rounded-lg flex justify-between">
+                    <span>
+                      <strong className={l.result === "SUCCESS" ? "text-emerald-400" : "text-red-400"}>[{l.result}]</strong> {l.operation} — {l.details}
+                    </span>
+                    <span className="text-zinc-500 font-mono">{new Date(l.timestamp).toLocaleTimeString()}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
           ADD EMPLOYEE MODAL (Staff Management)
           ========================================================================= */}
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#121215] border border-zinc-800 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl">
+          <div className="bg-[#121215] border border-zinc-800 rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Users className="w-4 h-4 text-gold" />
@@ -755,16 +977,28 @@ export default function Staff({ theatreId, mode = "all" }: StaffProps) {
             </div>
 
             <form onSubmit={handleCreateStaff} className="space-y-3 text-xs">
-              <div>
-                <label className="block text-zinc-400 font-semibold mb-1">Full Name *</label>
-                <input
-                  type="text"
-                  required
-                  value={formName}
-                  onChange={(e) => setFormName(e.target.value)}
-                  placeholder="e.g. Ramesh Kumar"
-                  className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-white focus:outline-none focus:border-gold/50"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-zinc-400 font-semibold mb-1">Full Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    placeholder="e.g. Ramesh Kumar"
+                    className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-white focus:outline-none focus:border-gold/50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-zinc-400 font-semibold mb-1">Employee ID</label>
+                  <input
+                    type="text"
+                    value={formEmployeeId}
+                    onChange={(e) => setFormEmployeeId(e.target.value)}
+                    placeholder="e.g. EMP-104"
+                    className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-white focus:outline-none focus:border-gold/50"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -799,17 +1033,24 @@ export default function Staff({ theatreId, mode = "all" }: StaffProps) {
                     onChange={(e: any) => {
                       const r = e.target.value;
                       setFormRole(r);
-                      if (r === "THEATRE_MANAGER") setFormDesignation("General Manager");
-                      else if (r === "FLOOR_MANAGER") setFormDesignation("Floor Manager");
-                      else if (r === "CASHIER") setFormDesignation("Box Office Cashier");
-                      else setFormDesignation("Turnstile Usher");
+                      if (r === "THEATRE_MANAGER") setFormDesignation("Theatre Manager");
+                      else if (r === "ASSISTANT_MANAGER") setFormDesignation("Assistant Manager");
+                      else if (r === "BOOKING_EXECUTIVE") setFormDesignation("Booking Counter Executive");
+                      else if (r === "CASHIER") setFormDesignation("Cashier");
+                      else if (r === "FLOOR_SUPERVISOR") setFormDesignation("Floor Supervisor");
+                      else if (r === "SECURITY_SUPERVISOR") setFormDesignation("Security Supervisor");
+                      else if (r === "SCREEN_MANAGER") setFormDesignation("Screen Manager");
+                      else setFormDesignation(r);
                     }}
                     className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-white focus:outline-none focus:border-gold/50 cursor-pointer"
                   >
-                    <option value="THEATRE_MANAGER">General Manager</option>
-                    <option value="FLOOR_MANAGER">Floor Manager</option>
-                    <option value="CASHIER">Box Office Cashier</option>
-                    <option value="TICKET_CHECKER">Turnstile Usher</option>
+                    <option value="THEATRE_MANAGER">Theatre Manager</option>
+                    <option value="ASSISTANT_MANAGER">Assistant Manager</option>
+                    <option value="BOOKING_EXECUTIVE">Booking Counter Executive</option>
+                    <option value="CASHIER">Cashier</option>
+                    <option value="FLOOR_SUPERVISOR">Floor Supervisor</option>
+                    <option value="SECURITY_SUPERVISOR">Security Supervisor</option>
+                    <option value="SCREEN_MANAGER">Screen Manager</option>
                   </select>
                 </div>
                 <div>
@@ -851,15 +1092,29 @@ export default function Staff({ theatreId, mode = "all" }: StaffProps) {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-zinc-400 font-semibold mb-1">Screen</label>
-                  <input
-                    type="text"
+                  <label className="block text-zinc-400 font-semibold mb-1">Assigned Screen</label>
+                  <select
                     value={formScreen}
                     onChange={(e) => setFormScreen(e.target.value)}
-                    placeholder="Audi 1"
                     className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-white focus:outline-none focus:border-gold/50"
-                  />
+                  >
+                    <option value="">All Screens</option>
+                    {screensList.map((sc) => (
+                      <option key={sc.id} value={sc.id}>{sc.name}</option>
+                    ))}
+                  </select>
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-zinc-400 font-semibold mb-1">Working Hours</label>
+                <input
+                  type="text"
+                  value={formWorkingHours}
+                  onChange={(e) => setFormWorkingHours(e.target.value)}
+                  placeholder="09:30 - 18:30"
+                  className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-white focus:outline-none focus:border-gold/50"
+                />
               </div>
 
               <div className="pt-4 flex justify-end gap-2 border-t border-zinc-800">

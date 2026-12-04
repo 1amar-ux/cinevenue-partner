@@ -197,9 +197,9 @@ export default function EventManagerDashboard({
   });
 
   return (
-    <div id="event-manager-dashboard-overlay" className="fixed inset-0 z-50 bg-[#0A0A0B] overflow-y-auto text-left flex flex-col">
+    <div id="event-manager-dashboard-overlay" className="fixed inset-0 z-50 bg-[#0A0A0B] overflow-y-auto text-left flex flex-col pt-safe pb-safe">
       {/* TOP HEADER STATUS BAR */}
-      <div className="bg-[#121214] border-b border-white/5 py-4 px-6 md:px-12 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 sticky top-0 z-40">
+      <div className="bg-[#121214] border-b border-white/5 py-3 px-4 sm:px-6 md:px-12 flex flex-col md:flex-row justify-between items-start md:items-center gap-3 sticky top-0 z-40">
         <div className="flex items-center gap-4">
           <button
             onClick={onClose}
@@ -245,8 +245,8 @@ export default function EventManagerDashboard({
       </div>
 
       <div className="flex flex-1 flex-col lg:flex-row">
-        {/* SIDE NAV BAR */}
-        <aside className="w-full lg:w-64 bg-[#0F0F11] border-r border-white/5 p-6 space-y-6 shrink-0">
+        {/* SIDE NAV BAR (Horizontal scroll pills on mobile, vertical sidebar on lg+) */}
+        <aside className="w-full lg:w-64 bg-[#0F0F11] border-b lg:border-b-0 lg:border-r border-white/5 p-3 sm:p-5 space-y-3 lg:space-y-6 shrink-0">
           <div className="flex items-center gap-4 border-b border-white/5 pb-5">
             <img 
               src={organizer.avatar || "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=800&q=80"} 

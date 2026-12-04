@@ -45,7 +45,7 @@ export interface SeatItem {
   row: string;
   number: string;
   seatCode: string;
-  category: "REGULAR" | "PREMIUM" | "RECLINER" | "WHEELCHAIR" | "COMPANION" | "SOFA" | "COUPLE";
+  category: "SILVER" | "GOLD" | "PLATINUM" | "REGULAR" | "PREMIUM" | "RECLINER" | "WHEELCHAIR" | "COMPANION" | "SOFA" | "COUPLE" | string;
   price: number;
   colIndex: number;
   isAisleGap?: boolean;
@@ -142,9 +142,16 @@ export default function SeatLayout({ theatre, onNavigateTab }: SeatLayoutProps) 
   });
 
   // 3. UI, Zoom, Pan & Fullscreen States
-  const [zoom, setZoom] = useState<number>(1.0);
+  const [zoom, setZoom] = useState<number>(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      return Number(Math.max(0.45, Math.min(0.85, (window.innerWidth - 36) / 720)).toFixed(2));
+    }
+    return 1.0;
+  });
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-  const [isRightSidebarOpen, setIsRightSidebarOpen] = useState<boolean>(true);
+  const [isRightSidebarOpen, setIsRightSidebarOpen] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true
+  );
   const mapContainerRef = useRef<HTMLDivElement>(null);
 
   // 4. Selection & Inspector States
@@ -163,6 +170,13 @@ export default function SeatLayout({ theatre, onNavigateTab }: SeatLayoutProps) 
   const [isEditMode, setIsEditMode] = useState<boolean>(false);
   const [editTool, setEditTool] = useState<"SILVER" | "GOLD" | "PLATINUM" | "RECLINER" | "WHEELCHAIR" | "BLOCKED" | "AVAILABLE">("GOLD");
   const [savingLayout, setSavingLayout] = useState<boolean>(false);
+
+  // 6B. Seat Blocking Reason Modal & Audit History
+  const [blockModalSeat, setBlockModalSeat] = useState<SeatItem | null>(null);
+  const [blockReason, setBlockReason] = useState<string>("");
+  const [blockCategory, setBlockCategory] = useState<"VIP" | "MAINTENANCE" | "MANAGEMENT" | "TECHNICAL" | "OTHER">("VIP");
+  const [blockHistory, setBlockHistory] = useState<any[]>([]);
+  const [isHistoryModalOpen, setIsHistoryModalOpen] = useState<boolean>(false);
 
   const categoryPrices: Record<string, number> = {
     SILVER: 180,
@@ -463,21 +477,63 @@ export default function SeatLayout({ theatre, onNavigateTab }: SeatLayoutProps) 
     }
   };
 
-  // 8. Handle Staff Block / Release Seat
+  // 8. Handle Staff Block / Release Seat (with Mandatory Reason for Blocking)
   const handleToggleBlockSeat = async (seat: SeatItem) => {
     if (!selectedScreenId) return;
-    try {
-      if (seat.isBlocked || seat.status === "BLOCKED") {
-        await theatreOperationsService.releaseSeat(theatre.id, selectedScreenId, seat.seatCode);
+    if (seat.isBlocked || seat.status === "BLOCKED") {
+      try {
+        await theatreOperationsService.releaseSeat(
+          theatre.id,
+          selectedScreenId,
+          seat.seatCode,
+          "Released by theatre operator"
+        );
         showNotification(`Seat ${seat.seatCode} released and is now Available.`, "success");
-      } else {
-        await theatreOperationsService.blockSeat(theatre.id, selectedScreenId, seat.seatCode);
-        showNotification(`Seat ${seat.seatCode} marked as Blocked for staff hold.`, "success");
+        await fetchShowData(selectedShowId);
+        setSelectedSeat(null);
+      } catch (err: any) {
+        showNotification(err.message || "Action declined by server", "error");
       }
+    } else {
+      setBlockReason("");
+      setBlockCategory("VIP");
+      setBlockModalSeat(seat);
+    }
+  };
+
+  const handleConfirmBlockSeat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedScreenId || !blockModalSeat) return;
+    if (!blockReason.trim()) {
+      showNotification("Blocking reason is mandatory for audit log.", "error");
+      return;
+    }
+    try {
+      await theatreOperationsService.blockSeat(
+        theatre.id,
+        selectedScreenId,
+        blockModalSeat.seatCode,
+        blockReason.trim(),
+        blockCategory
+      );
+      showNotification(`Seat ${blockModalSeat.seatCode} blocked (${blockCategory}): ${blockReason.trim()}`, "success");
+      setBlockModalSeat(null);
+      setBlockReason("");
       await fetchShowData(selectedShowId);
       setSelectedSeat(null);
     } catch (err: any) {
       showNotification(err.message || "Action declined by server", "error");
+    }
+  };
+
+  const handleOpenBlockHistory = async () => {
+    if (!selectedScreenId) return;
+    try {
+      const data = await theatreOperationsService.getBlockingHistory(theatre.id, selectedScreenId);
+      setBlockHistory(data?.history || []);
+      setIsHistoryModalOpen(true);
+    } catch (err: any) {
+      showNotification(err?.message || "Failed loading block history", "error");
     }
   };
 
@@ -793,12 +849,12 @@ export default function SeatLayout({ theatre, onNavigateTab }: SeatLayoutProps) 
           </div>
 
           {/* Canvas Scroll & Pan Wrapper */}
-          <div className="flex-1 overflow-auto p-6 md:p-10 flex flex-col items-center justify-start select-none no-scrollbar">
+          <div className="flex-1 overflow-auto pt-14 sm:pt-16 p-3 sm:p-6 md:p-10 flex flex-col items-start md:items-center justify-start select-none no-scrollbar touch-pan-x touch-pan-y">
             
             {/* Scaled Auditorium Container */}
             <div
-              style={{ transform: `scale(${zoom})`, transformOrigin: "top center" }}
-              className="transition-transform duration-200 flex flex-col items-center space-y-8 min-w-[720px] pb-16"
+              style={{ transform: `scale(${zoom})` }}
+              className="origin-top-left md:origin-top transition-transform duration-200 flex flex-col items-center space-y-8 min-w-[720px] pb-16"
             >
               
               {/* Cinema Screen Curved Stage Visual */}
@@ -983,10 +1039,15 @@ export default function SeatLayout({ theatre, onNavigateTab }: SeatLayoutProps) 
         </div>
 
         {/* =========================================================================
-            RIGHT SIDEBAR: BOOKING MANAGEMENT PANEL (Collapsible on tablet)
+            RIGHT SIDEBAR: BOOKING MANAGEMENT PANEL (Bottom sheet on mobile/tablet, docked sidebar on lg+)
             ========================================================================= */}
         {isRightSidebarOpen && (
-          <aside className="w-80 sm:w-96 bg-[#121215] border-l border-white/5 flex flex-col justify-between shrink-0 overflow-hidden shadow-2xl z-20">
+          <>
+            <div
+              className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-40 lg:hidden"
+              onClick={() => setIsRightSidebarOpen(false)}
+            />
+            <aside className="fixed inset-x-0 bottom-0 max-h-[82dvh] rounded-t-3xl lg:rounded-none lg:static lg:max-h-none lg:h-full w-full lg:w-96 bg-[#121215] border-t lg:border-t-0 lg:border-l border-white/10 lg:border-white/5 flex flex-col justify-between shrink-0 overflow-hidden shadow-2xl z-50 pb-safe lg:pb-0">
             
             {/* Panel Header */}
             <div className="p-4 border-b border-white/5 flex items-center justify-between shrink-0">
@@ -1001,6 +1062,7 @@ export default function SeatLayout({ theatre, onNavigateTab }: SeatLayoutProps) 
               </div>
               <button
                 type="button"
+                aria-label="Close Booking Panel"
                 onClick={() => setIsRightSidebarOpen(false)}
                 className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-white cursor-pointer border-0"
               >
@@ -1312,6 +1374,14 @@ export default function SeatLayout({ theatre, onNavigateTab }: SeatLayoutProps) 
             <div className="p-4 border-t border-white/5 bg-[#0E0E12] space-y-2 shrink-0">
               <button
                 type="button"
+                onClick={handleOpenBlockHistory}
+                className="w-full py-2 bg-white/5 hover:bg-white/10 text-zinc-200 font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer border border-white/10"
+              >
+                <Lock className="w-3.5 h-3.5 text-rose-400" />
+                <span>View Seat Blocking Audit History</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => onNavigateTab ? onNavigateTab("pos-counter") : null}
                 className="w-full py-2.5 bg-gold hover:bg-gold-light text-black font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer border-0 shadow-md shadow-gold/20"
               >
@@ -1321,9 +1391,98 @@ export default function SeatLayout({ theatre, onNavigateTab }: SeatLayoutProps) 
             </div>
 
           </aside>
+          </>
         )}
 
       </div>
+
+      {/* Mandatory Seat Blocking Reason Modal */}
+      {blockModalSeat && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <form onSubmit={handleConfirmBlockSeat} className="bg-[#121215] border border-white/10 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 space-y-4 text-left">
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <Ban className="w-4 h-4 text-rose-400" />
+              Block Seat {blockModalSeat.seatCode}
+            </h3>
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold uppercase text-zinc-400">Hold Category</label>
+              <select
+                value={blockCategory}
+                onChange={(e) => setBlockCategory(e.target.value as any)}
+                className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-xs text-white"
+              >
+                <option value="VIP">VIP Hold</option>
+                <option value="MAINTENANCE">Maintenance</option>
+                <option value="MANAGEMENT">Management Hold</option>
+                <option value="TECHNICAL">Technical Hold</option>
+                <option value="OTHER">Other</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold uppercase text-zinc-400">Mandatory Blocking Reason</label>
+              <input
+                type="text"
+                required
+                placeholder="e.g. Recliner hydraulic service / VIP reservation"
+                value={blockReason}
+                onChange={(e) => setBlockReason(e.target.value)}
+                className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-xs text-white"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setBlockModalSeat(null)}
+                className="px-3 py-1.5 bg-zinc-800 rounded-lg text-xs text-zinc-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold cursor-pointer"
+              >
+                Confirm Block Seat
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Blocking Audit History Modal */}
+      {isHistoryModalOpen && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-[#121215] border border-white/10 rounded-2xl max-w-xl w-full max-h-[90dvh] overflow-y-auto p-5 space-y-4 text-left">
+            <div className="flex items-center justify-between border-b border-white/5 pb-3">
+              <h3 className="text-sm font-bold text-white">Seat Blocking &amp; Unblocking Audit Trail</h3>
+              <button
+                type="button"
+                onClick={() => setIsHistoryModalOpen(false)}
+                className="text-xs px-2.5 py-1 bg-white/5 hover:bg-white/10 rounded-lg text-white cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <div className="space-y-2 max-h-80 overflow-y-auto text-xs">
+              {blockHistory.length === 0 ? (
+                <p className="text-zinc-500 text-center py-6">No blocking events recorded for this screen yet.</p>
+              ) : (
+                blockHistory.map((h) => (
+                  <div key={h.id} className="bg-black/40 border border-white/5 p-3 rounded-xl space-y-1">
+                    <div className="flex justify-between">
+                      <span className={`font-bold ${h.action === "BLOCK" ? "text-rose-400" : "text-emerald-400"}`}>
+                        {h.action} • Seats: {(h.seatCodes || []).join(", ")} ({h.category})
+                      </span>
+                      <span className="text-[10px] text-zinc-500 font-mono">{new Date(h.timestamp).toLocaleString()}</span>
+                    </div>
+                    <p className="text-zinc-300">Reason: {h.reason}</p>
+                    <p className="text-[10px] text-zinc-500">By: {h.blockedBy} ({h.blockedByRole})</p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );

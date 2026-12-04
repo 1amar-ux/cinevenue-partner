@@ -24,9 +24,13 @@ const DEVICE_PRESETS: DevicePreset[] = [
 export const DeviceFrame: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { viewMode, setViewMode } = useApp();
 
-  // If in pure responsive mode, render full viewport without simulator bezel
-  if (viewMode === 'RESPONSIVE') {
-    return <div className="w-full min-h-screen bg-zinc-950 text-zinc-100">{children}</div>;
+  const isInPreviewIframe =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('devicePreview') === '1';
+
+  // If in pure responsive mode or already inside the simulated device iframe, render directly
+  if (viewMode === 'RESPONSIVE' || isInPreviewIframe) {
+    return <div className="w-full min-h-[100dvh] bg-zinc-950 text-zinc-100">{children}</div>;
   }
 
   // Map legacy aliases if needed
@@ -39,7 +43,7 @@ export const DeviceFrame: React.FC<{ children: React.ReactNode }> = ({ children 
   const isApple = currentPreset.os === 'iOS';
 
   return (
-    <div className="w-full min-h-screen bg-zinc-950 flex flex-col items-center justify-start p-2 sm:p-6 overflow-x-auto">
+    <div className="w-full min-h-[100dvh] bg-zinc-950 flex flex-col items-center justify-start p-2 sm:p-6 overflow-x-auto">
       
       {/* Device Viewport Testing Controller Bar */}
       <div className="w-full max-w-4xl mb-4 bg-zinc-900/95 border border-amber-500/30 backdrop-blur-md px-3 sm:px-5 py-2.5 rounded-2xl shadow-xl flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -114,9 +118,14 @@ export const DeviceFrame: React.FC<{ children: React.ReactNode }> = ({ children 
           </div>
         </div>
 
-        {/* Live Application Screen Content */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden relative bg-zinc-950 flex flex-col">
-          {children}
+        {/* Live Application Screen Content (Real isolated viewport width via iframe so all CSS breakpoints evaluate natively) */}
+        <div className="flex-1 overflow-hidden relative bg-zinc-950 flex flex-col">
+          <iframe
+            key={currentPreset.id}
+            src={`${typeof window !== 'undefined' ? window.location.pathname : '/'}?skipIntro=true&devicePreview=1`}
+            title={`${currentPreset.name} Preview (${currentPreset.width}x${currentPreset.height})`}
+            className="w-full h-full flex-1 border-0 bg-zinc-950"
+          />
         </div>
 
         {/* iOS / Android Home Indicator Bar */}

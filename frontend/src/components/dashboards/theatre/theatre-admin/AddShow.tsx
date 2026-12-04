@@ -4,17 +4,40 @@ import { Movie, MovieSchedule } from "../../../../types";
 import { theatreOperationsService } from "../../../../services/theatreOperationsService";
 
 interface AddShowProps {
+  theatreId?: number | string;
   theatreName: string;
   movies: Movie[];
   onSave: (newSchedule: MovieSchedule) => void;
   onCancel: () => void;
 }
 
-export default function AddShow({ theatreName, movies, onSave, onCancel }: AddShowProps) {
+export default function AddShow({ theatreId, theatreName, movies, onSave, onCancel }: AddShowProps) {
   const [movieTitle, setMovieTitle] = useState(movies[0]?.title || "");
-  const [screen, setScreen] = useState("Screen 1 (IMAX Dual Laser)");
+  const [availableScreens, setAvailableScreens] = useState<Array<{ id: string; name: string; status?: string; screenType?: string }>>([]);
+  const [selectedScreenId, setSelectedScreenId] = useState("");
+  const [screen, setScreen] = useState("Screen 1");
   const [showDate, setShowDate] = useState("Today");
   const [startTime, setStartTime] = useState("07:30 PM");
+
+  useEffect(() => {
+    let mounted = true;
+    async function loadScreens() {
+      if (!theatreId) return;
+      try {
+        const res = await theatreOperationsService.getTheatreScreens(theatreId);
+        const list = res?.screens || (Array.isArray(res) ? res : []);
+        if (mounted && list.length > 0) {
+          setAvailableScreens(list);
+          setSelectedScreenId(list[0].id);
+          setScreen(list[0].name);
+        }
+      } catch {
+        // fallback cleanly
+      }
+    }
+    loadScreens();
+    return () => { mounted = false; };
+  }, [theatreId]);
   
   // Multiple Seat Category Pricing
   const [silverPrice, setSilverPrice] = useState("180");
@@ -74,8 +97,10 @@ export default function AddShow({ theatreName, movies, onSave, onCancel }: AddSh
 
     try {
       const createdShow = await theatreOperationsService.createShow({
+        theatreId: theatreId ? String(theatreId) : undefined,
         theatreName,
         movieTitle,
+        screenId: selectedScreenId || undefined,
         startTime,
         timeSlot: startTime,
         endTime,
@@ -188,14 +213,33 @@ export default function AddShow({ theatreName, movies, onSave, onCancel }: AddSh
               Screen Auditorium Assignment *
             </label>
             <select
-              value={screen}
-              onChange={(e) => setScreen(e.target.value)}
+              value={selectedScreenId || screen}
+              onChange={(e) => {
+                const val = e.target.value;
+                const found = availableScreens.find((s) => s.id === val);
+                if (found) {
+                  setSelectedScreenId(found.id);
+                  setScreen(found.name);
+                } else {
+                  setSelectedScreenId("");
+                  setScreen(val);
+                }
+              }}
               className="bg-[#0A0A0B] border border-white/10 hover:border-white/20 px-3.5 py-2.5 rounded-xl text-text-primary focus:outline-none cursor-pointer"
             >
-              <option value="Screen 1 (IMAX Dual Laser)" className="bg-[#0A0A0B]">Screen 1 (IMAX Dual Laser)</option>
-              <option value="Screen 2 (Dolby Atmos Atmos)" className="bg-[#0A0A0B]">Screen 2 (Dolby Atmos Atmos)</option>
-              <option value="Screen 3 (4DX Dynamic Motion)" className="bg-[#0A0A0B]">Screen 3 (4DX Dynamic Motion)</option>
-              <option value="Screen 4 (Executive Gold Class)" className="bg-[#0A0A0B]">Screen 4 (Executive Gold Class)</option>
+              {availableScreens.length > 0 ? (
+                availableScreens.map((scr) => (
+                  <option key={scr.id} value={scr.id} className="bg-[#0A0A0B]">
+                    {scr.name}{scr.screenType ? ` (${scr.screenType})` : ""}{scr.status === "MAINTENANCE" ? " [Maintenance]" : scr.status === "INACTIVE" ? " [Inactive]" : ""}
+                  </option>
+                ))
+              ) : (
+                <>
+                  <option value="Screen 1 (IMAX Dual Laser)" className="bg-[#0A0A0B]">Screen 1 (IMAX Dual Laser)</option>
+                  <option value="Screen 2 (Dolby Atmos)" className="bg-[#0A0A0B]">Screen 2 (Dolby Atmos)</option>
+                  <option value="Screen 3 (4DX Dynamic Motion)" className="bg-[#0A0A0B]">Screen 3 (4DX Dynamic Motion)</option>
+                </>
+              )}
             </select>
           </div>
 

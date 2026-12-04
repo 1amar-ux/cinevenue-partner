@@ -22,7 +22,10 @@ import {
   History,
   ShieldCheck,
   ChevronRight,
-  Receipt
+  Receipt,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw
 } from 'lucide-react';
 import { Show, Booking } from '../../../types';
 import { theatreOperationsService } from '../../../services/theatreOperationsService';
@@ -36,7 +39,7 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
   theatreId: propTheatreId,
   theatreName: propTheatreName
 }) => {
-  const { shows, screens, locations, activeLocationId, createPOSBooking } = useApp();
+  const { shows, locations, activeLocationId, userSession } = useApp();
 
   const effectiveTheatreId = propTheatreId ? String(propTheatreId) : (activeLocationId || 'th_2');
   const effectiveTheatreName = propTheatreName || locations.find(l => String(l.id) === String(effectiveTheatreId))?.name || 'CineVenue Cinema';
@@ -47,14 +50,35 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
   // Counter Selection
   const [selectedCounter, setSelectedCounter] = useState<string>('Counter 1 (Main Box Office)');
 
-  // Filter shows for this location
+  // Load real database shows for this theatre, supplemented by local state if needed
+  const [dbShows, setDbShows] = useState<any[]>([]);
+  useEffect(() => {
+    theatreOperationsService
+      .getTheatreShowsForDate(effectiveTheatreId)
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) setDbShows(list);
+      })
+      .catch(() => {});
+  }, [effectiveTheatreId]);
+
   const locationShows = useMemo(() => {
+    if (dbShows.length > 0) {
+      return dbShows.map((s) => ({
+        ...s,
+        movieTitle: s.movie?.title || s.movieTitle || 'Movie',
+        moviePoster: s.movie?.posterUrl || s.moviePoster,
+        screenName: s.screen?.name || s.screenName || 'Screen 1',
+        time: s.startTime
+          ? new Date(s.startTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+          : (s.timeSlot || s.time || 'Showtime')
+      }));
+    }
     return shows.filter(s =>
       !effectiveTheatreId ||
       String(s.locationId) === String(effectiveTheatreId) ||
       (s as any).theatreName === effectiveTheatreName
     );
-  }, [shows, effectiveTheatreId, effectiveTheatreName]);
+  }, [dbShows, shows, effectiveTheatreId, effectiveTheatreName]);
 
   const [selectedShowId, setSelectedShowId] = useState<string>(() => locationShows[0]?.id || '');
 
@@ -77,6 +101,12 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
   // Selected seats state
   const [selectedSeats, setSelectedSeats] = useState<string[]>([]);
   const [selectedSeatPrices, setSelectedSeatPrices] = useState<Record<string, number>>({});
+  const [seatZoom, setSeatZoom] = useState<number>(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 640) {
+      return Number(Math.max(0.65, Math.min(1, (window.innerWidth - 64) / 520)).toFixed(2));
+    }
+    return 1.0;
+  });
 
   // Customer & Payment Info
   const [customerName, setCustomerName] = useState('');
@@ -103,42 +133,16 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
       if (res?.data?.layout?.rows) {
         setLayoutRows(res.data.layout.rows);
       } else {
-        // Fallback default rows
-        generateFallbackRows();
+        setLayoutRows([]);
+        setLayoutError('Theatre seat blueprint is not configured yet for this screen.');
       }
-    } catch {
-      generateFallbackRows();
+    } catch (err: any) {
+      setLayoutRows([]);
+      setLayoutError(err?.message || 'Unable to load real theatre seat layout from backend.');
     } finally {
       setLoadingLayout(false);
     }
   }, [effectiveTheatreId]);
-
-  function generateFallbackRows() {
-    const letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'J', 'K'];
-    const rows = letters.map(r => {
-      const isRecliner = r === 'J' || r === 'K';
-      const isPremium = r === 'E' || r === 'F' || r === 'G' || r === 'H';
-      const category = isRecliner ? 'RECLINER' : isPremium ? 'PREMIUM' : 'REGULAR';
-      const price = isRecliner ? 450 : isPremium ? 320 : 220;
-      const count = isRecliner ? 12 : 16;
-      const seats = Array.from({ length: count }, (_, idx) => {
-        const num = String(idx + 1);
-        const code = `${r}${num}`;
-        const isBooked = (r === 'D' || r === 'E') && idx >= 4 && idx <= 8;
-        return {
-          id: `seat_${code}`,
-          row: r,
-          number: num,
-          seatCode: code,
-          category,
-          price,
-          status: isBooked ? 'BOOKED' : 'AVAILABLE'
-        };
-      });
-      return { row: r, category, price, seats };
-    });
-    setLayoutRows(rows);
-  }
 
   useEffect(() => {
     if (activeShow?.id) {
@@ -156,7 +160,7 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
         theatreOperationsService.getPOSReconciliation(effectiveTheatreId),
         theatreOperationsService.getPOSTransactions(effectiveTheatreId)
       ]);
-      if (recon) setReconciliationData(recon.reconciliation);
+      if (recon) setReconciliationData(recon.summary || recon.reconciliation || recon);
       if (txs) setTransactionsList(txs);
     } catch (e) {
       console.warn("Reconciliation fetch error:", e);
@@ -186,11 +190,43 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
     }
   };
 
-  const totalAmount = useMemo(() => {
+  const [feeQuote, setFeeQuote] = useState<{ ticketSubtotal: number; convenienceFee: number; taxAmount: number; totalAmount: number }>({
+    ticketSubtotal: 0,
+    convenienceFee: 0,
+    taxAmount: 0,
+    totalAmount: 0
+  });
+
+  const ticketSubtotal = useMemo(() => {
     return selectedSeats.reduce((sum, s) => sum + (selectedSeatPrices[s] || 250), 0);
   }, [selectedSeats, selectedSeatPrices]);
 
-  // Handle Box Office POS Checkout
+  useEffect(() => {
+    if (!activeShow?.id || selectedSeats.length === 0) {
+      setFeeQuote({ ticketSubtotal: 0, convenienceFee: 0, taxAmount: 0, totalAmount: 0 });
+      return;
+    }
+    const tickets = selectedSeats.map((s) => ({ price: selectedSeatPrices[s] || 250 }));
+    theatreOperationsService
+      .calculatePosPrice({ showId: activeShow.id, tickets })
+      .then((q) => {
+        if (q) {
+          setFeeQuote({
+            ticketSubtotal: Number(q.ticketAmount ?? ticketSubtotal),
+            convenienceFee: Number(q.convenienceFee ?? 0),
+            taxAmount: Number(q.taxAmount ?? 0),
+            totalAmount: Number(q.totalAmount ?? ticketSubtotal)
+          });
+        }
+      })
+      .catch(() => {
+        setFeeQuote({ ticketSubtotal, convenienceFee: 0, taxAmount: 0, totalAmount: ticketSubtotal });
+      });
+  }, [activeShow?.id, selectedSeats, selectedSeatPrices, ticketSubtotal]);
+
+  const totalAmount = feeQuote.totalAmount || ticketSubtotal;
+
+  // Handle Box Office POS Checkout directly through atomic /pos/checkout API
   const handlePOSCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeShow || selectedSeats.length === 0 || isSubmitting) return;
@@ -198,30 +234,32 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
     setIsSubmitting(true);
     setErrorMessage(null);
     try {
-      const newBooking = await createPOSBooking(
-        activeShow.id,
-        selectedSeats,
-        'BOX_OFFICE',
-        totalAmount,
-        customerName || 'Walk-in Patron',
-        customerPhone || '+91 99000 00000',
-        paymentMethod
-      );
-
-      const ticketPayload = {
-        ...newBooking,
-        counterName: selectedCounter,
-        cashierName: 'Cashier Anjali Gupta (ID: ST-02)',
+      const cashierName = userSession?.name || 'Counter Executive';
+      const result = await theatreOperationsService.posCheckout(effectiveTheatreId, {
+        showId: activeShow.id,
         seats: selectedSeats,
-        totalAmount,
         paymentMethod,
-        theatreName: effectiveTheatreName,
-        movieTitle: activeShow.movieTitle,
-        screenName: activeShow.screenName || 'Audi 1',
+        customerName: customerName.trim() || 'Counter Walk-in Patron',
+        customerMobile: customerPhone.trim() || 'N/A',
+        counterId: selectedCounter,
+        cashierName
+      });
+
+      const booked = result.booking;
+      const ticketPayload = {
+        ...booked,
+        counterName: booked.counterId || selectedCounter,
+        cashierName: booked.cashierName || cashierName,
+        seats: booked.seats || selectedSeats,
+        totalAmount: booked.totalAmount || totalAmount,
+        paymentMethod: booked.paymentMethod || paymentMethod,
+        theatreName: booked.theatreName || effectiveTheatreName,
+        movieTitle: booked.movieTitle || activeShow.movieTitle,
+        screenName: booked.screenName || activeShow.screenName || 'Screen',
         showDate: activeShow.date || new Date().toISOString().split('T')[0],
-        showTime: activeShow.time || '07:30 PM',
-        ticketCode: newBooking.ticketCode || `POS-${Date.now().toString().slice(-6)}`,
-        qrToken: newBooking.qrToken || `QR_POS_${Date.now()}`
+        showTime: activeShow.time || 'Showtime',
+        ticketCode: booked.bookingNumber,
+        qrToken: booked.qrToken
       };
 
       setPrintedTicket(ticketPayload);
@@ -229,11 +267,11 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
       setSelectedSeatPrices({});
       setCustomerName('');
       setCustomerPhone('');
-      // Refresh seat layout to reflect newly booked seats
-      fetchShowSeatStatus(activeShow.id);
+      await fetchShowSeatStatus(activeShow.id);
     } catch (err: any) {
       const msg = err?.message || 'POS transaction declined by central booking server';
       setErrorMessage(msg);
+      await fetchShowSeatStatus(activeShow.id);
     } finally {
       setIsSubmitting(false);
     }
@@ -386,10 +424,60 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
                   <RefreshCw className="w-6 h-6 animate-spin text-gold" />
                   <span className="text-xs font-mono">Loading canonical auditorium seat blueprint...</span>
                 </div>
+              ) : layoutError ? (
+                <div className="py-12 flex flex-col items-center justify-center text-center gap-3">
+                  <AlertCircle className="w-7 h-7 text-amber-400" />
+                  <p className="text-xs text-zinc-300 max-w-md">{layoutError}</p>
+                  {activeShow?.id && (
+                    <button
+                      type="button"
+                      onClick={() => fetchShowSeatStatus(activeShow.id)}
+                      className="px-3 py-1.5 bg-gold/15 hover:bg-gold/25 border border-gold/40 text-gold rounded-lg text-xs font-bold cursor-pointer"
+                    >
+                      Retry Sync Seat Layout
+                    </button>
+                  )}
+                </div>
               ) : (
-                <div className="overflow-x-auto py-4">
-                  <div className="min-w-[480px] space-y-2">
-                    {layoutRows.map((row) => (
+                <div className="space-y-3">
+                  {/* Touch Zoom & Fit Bar */}
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-1 bg-[#1A1A1E] border border-white/10 rounded-lg p-1">
+                      <button
+                        type="button"
+                        onClick={() => setSeatZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
+                        className="p-1.5 hover:bg-white/10 text-zinc-300 hover:text-gold rounded cursor-pointer"
+                        title="Zoom Out"
+                      >
+                        <ZoomOut className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSeatZoom(1.0)}
+                        className="px-2 py-1 hover:bg-white/10 text-zinc-300 font-mono text-[10px] font-bold rounded cursor-pointer flex items-center gap-1"
+                        title="Reset Zoom"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>{Math.round(seatZoom * 100)}%</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSeatZoom((z) => Math.min(1.5, Number((z + 0.1).toFixed(2))))}
+                        className="p-1.5 hover:bg-white/10 text-zinc-300 hover:text-gold rounded cursor-pointer"
+                        title="Zoom In"
+                      >
+                        <ZoomIn className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <span className="text-[10px] text-zinc-400 font-mono sm:hidden">Swipe / zoom layout</span>
+                  </div>
+
+                  <div className="overflow-x-auto overflow-y-auto max-h-[60dvh] py-3 touch-pan-x touch-pan-y">
+                    <div
+                      style={{ transform: `scale(${seatZoom})`, transformOrigin: 'top left' }}
+                      className="min-w-[480px] space-y-2 transition-transform duration-150 pb-4"
+                    >
+                      {layoutRows.map((row) => (
                       <div key={row.row} className="flex items-center justify-center gap-1 text-xs">
                         <span className="w-6 font-mono font-bold text-zinc-400 text-right pr-2 shrink-0">
                           {row.row}
@@ -405,6 +493,15 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
                             const price = st.price || row.price || 250;
 
                             const isUnavailable = isBooked || isHeld || isBlocked;
+                            const seatTitle = `${code} (${st.category || row.category}) - ₹${price}${
+                              isBooked
+                                ? ` [BOOKED${st.bookingSource ? ` via ${st.bookingSource}` : ''}]`
+                                : isHeld
+                                ? ' [LOCKED IN CART]'
+                                : isBlocked
+                                ? ` [BLOCKED: ${st.blockedReason || 'Management Hold'}]`
+                                : ''
+                            }`;
 
                             return (
                               <button
@@ -412,20 +509,20 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
                                 type="button"
                                 disabled={isUnavailable}
                                 onClick={() => toggleSeatSelection(code, price)}
-                                title={`${code} (${st.category || row.category}) - ₹${price}${isBooked ? ' [BOOKED]' : ''}`}
-                                className={`w-7 h-7 rounded-md text-[10px] font-mono font-bold flex items-center justify-center transition-all cursor-pointer ${
+                                title={seatTitle}
+                                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-md text-[10px] font-mono font-bold flex items-center justify-center transition-all ${
                                   isSelected
-                                    ? 'bg-gold text-black border border-gold shadow-md shadow-gold/30 scale-105'
+                                    ? 'bg-gold text-black border border-gold shadow-md shadow-gold/30 scale-105 cursor-pointer'
                                     : isBooked
-                                    ? 'bg-red-500/30 text-red-400 border border-red-500/40 cursor-not-allowed opacity-60'
+                                    ? 'bg-red-500/30 text-red-400 border border-red-500/40 cursor-not-allowed opacity-70'
                                     : isHeld
                                     ? 'bg-amber-500/30 text-amber-300 border border-amber-500/40 cursor-not-allowed'
                                     : isBlocked
-                                    ? 'bg-zinc-900 text-zinc-600 border border-zinc-800 cursor-not-allowed opacity-30'
-                                    : 'bg-[#1A1A1E] text-zinc-300 border border-white/10 hover:border-gold hover:text-gold'
+                                    ? 'bg-rose-950/80 text-rose-400 border border-rose-700/60 cursor-not-allowed'
+                                    : 'bg-[#1A1A1E] text-zinc-300 border border-white/10 hover:border-gold hover:text-gold cursor-pointer'
                                 }`}
                               >
-                                {st.number}
+                                {isBlocked ? '✕' : st.number}
                               </button>
                             );
                           })}
@@ -436,6 +533,7 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
                         </span>
                       </div>
                     ))}
+                    </div>
                   </div>
                 </div>
               )}
@@ -443,7 +541,7 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
           </div>
 
           {/* Right Column: Checkout Panel */}
-          <div className="lg:col-span-4 space-y-6">
+          <div id="pos-checkout-panel" className="lg:col-span-4 space-y-6">
             <div className="bg-[#121215] border border-white/5 rounded-2xl p-6 space-y-5 shadow-xl">
               <h3 className="text-xs font-bold text-gold uppercase tracking-wider border-b border-white/5 pb-3 flex items-center gap-2">
                 <Receipt className="w-4 h-4 text-gold" />
@@ -519,8 +617,16 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
                     <span>Selected Seats ({selectedSeats.length}):</span>
                     <span className="font-mono text-gold font-bold">{selectedSeats.join(', ') || 'None'}</span>
                   </div>
+                  <div className="flex justify-between text-zinc-400">
+                    <span>Tickets Subtotal:</span>
+                    <span className="font-mono text-zinc-200">₹{feeQuote.ticketSubtotal || ticketSubtotal}</span>
+                  </div>
+                  <div className="flex justify-between text-zinc-400">
+                    <span>Convenience Fee + GST:</span>
+                    <span className="font-mono text-zinc-200">₹{(feeQuote.convenienceFee + feeQuote.taxAmount).toFixed(2)}</span>
+                  </div>
                   <div className="pt-2 border-t border-white/5 flex justify-between font-bold text-sm text-zinc-100">
-                    <span>Total Amount:</span>
+                    <span>Total Payable:</span>
                     <span className="text-gold font-mono text-base">₹{totalAmount}</span>
                   </div>
                 </div>
@@ -559,40 +665,40 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
             <div className="bg-[#121215] border border-white/10 p-5 rounded-2xl space-y-1 shadow-xl">
               <span className="text-[10px] text-zinc-400 uppercase font-bold block">Total Reconciled Collections</span>
               <span className="text-2xl font-mono font-bold text-gold block">
-                ₹{(reconciliationData?.totalReconciled || 0).toLocaleString('en-IN')}
+                ₹{(reconciliationData?.totalPosRevenue ?? reconciliationData?.totalReconciled ?? 0).toLocaleString('en-IN')}
               </span>
               <span className="text-[10px] text-zinc-500 font-mono">
-                {reconciliationData?.totalTransactions || 0} counter transactions
+                {reconciliationData?.transactionsCount ?? reconciliationData?.totalTransactions ?? 0} counter transactions
               </span>
             </div>
 
             <div className="bg-[#121215] border border-white/10 p-5 rounded-2xl space-y-1 shadow-xl">
               <span className="text-[10px] text-zinc-400 uppercase font-bold block">Cash Register Total</span>
               <span className="text-2xl font-mono font-bold text-emerald-400 block">
-                ₹{(reconciliationData?.breakdown?.cash?.amount || 0).toLocaleString('en-IN')}
+                ₹{(reconciliationData?.cashRevenue ?? reconciliationData?.breakdown?.cash?.amount ?? 0).toLocaleString('en-IN')}
               </span>
               <span className="text-[10px] text-zinc-500 font-mono">
-                {reconciliationData?.breakdown?.cash?.count || 0} cash bills
+                Direct cash receipts
               </span>
             </div>
 
             <div className="bg-[#121215] border border-white/10 p-5 rounded-2xl space-y-1 shadow-xl">
               <span className="text-[10px] text-zinc-400 uppercase font-bold block">UPI QR Collections</span>
               <span className="text-2xl font-mono font-bold text-sky-400 block">
-                ₹{(reconciliationData?.breakdown?.upi?.amount || 0).toLocaleString('en-IN')}
+                ₹{(reconciliationData?.upiRevenue ?? reconciliationData?.breakdown?.upi?.amount ?? 0).toLocaleString('en-IN')}
               </span>
               <span className="text-[10px] text-zinc-500 font-mono">
-                {reconciliationData?.breakdown?.upi?.count || 0} digital payments
+                UPI QR counter settlements
               </span>
             </div>
 
             <div className="bg-[#121215] border border-white/10 p-5 rounded-2xl space-y-1 shadow-xl">
               <span className="text-[10px] text-zinc-400 uppercase font-bold block">Card Swipe / Tap Total</span>
               <span className="text-2xl font-mono font-bold text-purple-400 block">
-                ₹{(reconciliationData?.breakdown?.card?.amount || 0).toLocaleString('en-IN')}
+                ₹{(reconciliationData?.cardRevenue ?? reconciliationData?.breakdown?.card?.amount ?? 0).toLocaleString('en-IN')}
               </span>
               <span className="text-[10px] text-zinc-500 font-mono">
-                {reconciliationData?.breakdown?.card?.count || 0} card receipts
+                POS terminal card receipts
               </span>
             </div>
           </div>
@@ -613,7 +719,31 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
               </button>
             </div>
 
-            <div className="overflow-x-auto">
+            {/* Mobile Cashier Cards */}
+            <div className="md:hidden space-y-2.5">
+              {(reconciliationData?.cashiers || []).length === 0 ? (
+                <div className="py-6 text-center text-xs text-zinc-500">
+                  No transactions registered on counters today.
+                </div>
+              ) : (
+                reconciliationData.cashiers.map((c: any, idx: number) => (
+                  <div key={idx} className="p-3.5 rounded-xl bg-black/40 border border-white/10 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-xs text-zinc-100 truncate">{c.cashierName}</span>
+                      <span className="font-mono font-bold text-xs text-gold shrink-0">₹{c.total}</span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5 text-[10px] font-mono pt-1 border-t border-white/5">
+                      <div><span className="text-zinc-500 block">Txns</span>{c.count}</div>
+                      <div><span className="text-zinc-500 block">Cash</span><span className="text-emerald-400">₹{c.cash}</span></div>
+                      <div><span className="text-zinc-500 block">UPI</span><span className="text-sky-400">₹{c.upi}</span></div>
+                      <div><span className="text-zinc-500 block">Card</span><span className="text-purple-400">₹{c.card}</span></div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
                   <tr className="text-zinc-400 border-b border-white/5">
@@ -650,13 +780,43 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
           </div>
 
           {/* Recent Counter Transactions Table */}
-          <div className="bg-[#121215] border border-white/10 rounded-2xl p-6 space-y-4 shadow-xl">
+          <div className="bg-[#121215] border border-white/10 rounded-2xl p-4 sm:p-6 space-y-4 shadow-xl">
             <h3 className="text-xs font-bold text-gold uppercase tracking-wider border-b border-white/5 pb-3 flex items-center gap-2">
               <History className="w-4 h-4 text-gold" />
               <span>Counter POS Transaction Log ({transactionsList.length})</span>
             </h3>
 
-            <div className="overflow-x-auto">
+            {/* Mobile Counter Transaction Cards */}
+            <div className="md:hidden space-y-2.5">
+              {transactionsList.length === 0 ? (
+                <div className="py-6 text-center text-xs text-zinc-500">
+                  No transactions found for today.
+                </div>
+              ) : (
+                transactionsList.map((t) => (
+                  <div key={t.bookingId} className="p-3.5 rounded-xl bg-black/40 border border-white/10 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-[11px] text-zinc-300">{t.posReference}</span>
+                      <span className="font-mono font-bold text-xs text-gold">₹{t.totalAmount}</span>
+                    </div>
+                    <div className="font-bold text-xs text-zinc-100 truncate">{t.movieTitle}</div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+                      <span>{t.screenName} · <span className="font-mono text-gold">{Array.isArray(t.seats) ? t.seats.join(', ') : t.seats}</span></span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-amber-500/20 text-amber-400">
+                          {t.paymentMethod}
+                        </span>
+                        <span className="font-mono text-[10px] text-zinc-500">
+                          {new Date(t.timestamp).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
                   <tr className="text-zinc-400 border-b border-white/5">
@@ -705,10 +865,31 @@ export const POSManagementTab: React.FC<POSManagementTabProps> = ({
         </div>
       )}
 
+      {/* Floating Mobile Quick Summary Bar when Seats Selected */}
+      {activeSubView === 'terminal' && selectedSeats.length > 0 && (
+        <div className="lg:hidden fixed bottom-16 left-3 right-3 z-30 bg-[#18181D]/95 backdrop-blur-md border border-gold/40 rounded-2xl px-4 py-2.5 shadow-2xl flex items-center justify-between gap-2 pb-safe hide-on-keyboard">
+          <div className="min-w-0">
+            <div className="text-[11px] font-bold text-gold truncate">
+              {selectedSeats.length} Seat(s): {selectedSeats.join(', ')}
+            </div>
+            <div className="text-xs font-mono font-extrabold text-white">
+              Total: ₹{totalAmount}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => document.getElementById('pos-checkout-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            className="px-3.5 py-2 rounded-xl bg-gold text-black text-xs font-bold shrink-0 cursor-pointer"
+          >
+            Checkout
+          </button>
+        </div>
+      )}
+
       {/* 4. Thermal Print Ticket Modal Preview */}
       {printedTicket && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#FFFDF7] text-zinc-950 border-2 border-gold rounded-3xl p-6 max-w-sm w-full max-h-[90vh] overflow-y-auto space-y-4 shadow-2xl relative font-sans text-xs">
+          <div className="bg-[#FFFDF7] text-zinc-950 border-2 border-gold rounded-3xl p-5 sm:p-6 max-w-sm w-full max-h-[90dvh] overflow-y-auto space-y-4 shadow-2xl relative font-sans text-xs">
             
             {/* Ticket Header */}
             <div className="text-center space-y-1 border-b-2 border-dashed border-zinc-400 pb-3">

@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../../../context/AppContext';
+import { useMobileBridge, registerBackHandler } from '../../../hooks/useMobileBridge';
 import {
   X,
   LayoutDashboard,
@@ -53,6 +54,7 @@ import MoviesSubpage from './theatre-admin/Movies';
 import ShowsSubpage from './theatre-admin/Shows';
 import BookingsSubpage from './theatre-admin/Bookings';
 import ReportsSubpage from './theatre-admin/Reports';
+import PricingSubpage from './theatre-admin/Pricing';
 import FoodSubpage from './theatre-admin/Food';
 import CouponsSubpage from './theatre-admin/Coupons';
 import StaffSubpage from './theatre-admin/Staff';
@@ -84,7 +86,7 @@ export const TheatreDashboard: React.FC<TheatreDashboardProps> = ({
   activeTab: externalTab,
   onClose: externalOnClose
 }) => {
-  const { currentPartner, locations, bookings, shows, movies, activeLocationId, setActiveLocationId, logout, notifications, unreadNotificationsCount, markNotificationRead, markAllNotificationsRead, clearNotifications } = useApp();
+  const { currentPartner, userSession, locations, bookings, shows, movies, activeLocationId, setActiveLocationId, logout, notifications, unreadNotificationsCount, markNotificationRead, markAllNotificationsRead, clearNotifications } = useApp();
 
   // Multi-theatre support: build list of authorized theatres for this partner
   const partnerTheatres: Theatre[] = useMemo(() => {
@@ -174,9 +176,9 @@ export const TheatreDashboard: React.FC<TheatreDashboardProps> = ({
     } catch {
       // fallback
     }
-    const rawRole = (currentPartner as any)?.role || localStorage.getItem('partner_role') || 'THEATRE_OWNER';
+    const rawRole = (userSession as any)?.role || (currentPartner as any)?.role || localStorage.getItem('partner_role') || 'THEATRE_OWNER';
     return String(rawRole).toUpperCase();
-  }, [currentPartner]);
+  }, [currentPartner, userSession]);
 
   // Granular role flags conforming strictly to Section B:
   // THEATRE OWNER: Full authorized access to all theatre modules.
@@ -184,8 +186,8 @@ export const TheatreDashboard: React.FC<TheatreDashboardProps> = ({
   // FLOOR MANAGER: Shows, screens, seat monitoring, authorized bookings, incidents and ticket operations + staff operations.
   // CASHIER: POS, assigned counter, own transactions and authorized sales history + seat monitoring + staff operations.
   // TICKET CHECKER: QR verification and authorized attendance records only + staff operations.
-  const isOwner = userRole.includes('OWNER') || userRole.includes('ADMIN');
-  const isGeneralManager = (userRole.includes('GENERAL') || userRole.includes('MANAGER')) && !userRole.includes('FLOOR');
+  const isOwner = userRole.includes('OWNER') || userRole.includes('ADMIN') || userRole === 'THEATRE_PARTNER';
+  const isGeneralManager = (userRole.includes('GENERAL') || userRole.includes('MANAGER')) && !userRole.includes('FLOOR') && !isOwner;
   const isFloorManager = userRole.includes('FLOOR');
   const isCashier = userRole.includes('CASHIER') || (userRole.includes('EMPLOYEE') && !userRole.includes('CHECKER') && !userRole.includes('USHER'));
   const isTicketChecker = userRole.includes('CHECKER') || userRole.includes('USHER') || userRole.includes('GATE');
@@ -205,6 +207,21 @@ export const TheatreDashboard: React.FC<TheatreDashboardProps> = ({
   const [isThemeOpen, setIsThemeOpen] = useState<boolean>(false);
   const [isVenueSelectorOpen, setIsVenueSelectorOpen] = useState<boolean>(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
+  const { isOnline } = useMobileBridge();
+
+  useEffect(() => {
+    return registerBackHandler(() => {
+      if (isMobileMenuOpen) {
+        setIsMobileMenuOpen(false);
+        return true;
+      }
+      if (activeTab !== defaultTabForRole) {
+        setActiveTab(defaultTabForRole);
+        return true;
+      }
+      return false;
+    });
+  }, [isMobileMenuOpen, activeTab, defaultTabForRole]);
 
   // Sync external tab if provided
   useEffect(() => {
@@ -266,17 +283,21 @@ export const TheatreDashboard: React.FC<TheatreDashboardProps> = ({
   // =========================================================================
   const allNavigationItems: NavItemConfig[] = useMemo(() => [
     // -----------------------------------------------------------------------
-    // THEATRE OWNER PORTAL (12 Official Modules)
+    // THEATRE OPERATIONS (10 Core Modules)
     // -----------------------------------------------------------------------
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ['OWNER', 'MANAGER'], group: 'OWNER_PORTAL' },
-    { id: 'screens', label: 'Screens & Seat Layouts', icon: Layers, roles: ['OWNER', 'MANAGER', 'FLOOR'], group: 'OWNER_PORTAL' },
+    { id: 'profile', label: 'Theatre Profile', icon: Landmark, roles: ['OWNER', 'MANAGER'], group: 'OWNER_PORTAL' },
+    { id: 'screens', label: 'Screen Management', icon: Layers, roles: ['OWNER', 'MANAGER', 'FLOOR'], group: 'OWNER_PORTAL' },
+    { id: 'seat-layout', label: 'Seat Layout Management', icon: Sliders, roles: ['OWNER', 'MANAGER', 'FLOOR'], group: 'OWNER_PORTAL' },
+    { id: 'movies', label: 'Movie Management', icon: Film, roles: ['OWNER', 'MANAGER'], group: 'OWNER_PORTAL' },
     { id: 'shows', label: 'Show Management', icon: CalendarRange, roles: ['OWNER', 'MANAGER', 'FLOOR'], group: 'OWNER_PORTAL' },
-    { id: 'bookings', label: 'Bookings & Tickets', icon: Ticket, roles: ['OWNER', 'MANAGER', 'FLOOR'], group: 'OWNER_PORTAL' },
+    { id: 'bookings', label: 'Booking Management', icon: Ticket, roles: ['OWNER', 'MANAGER', 'FLOOR'], group: 'OWNER_PORTAL' },
+    { id: 'pricing', label: 'Pricing Management', icon: DollarSign, roles: ['OWNER', 'MANAGER'], group: 'OWNER_PORTAL' },
+    { id: 'reports', label: 'Reports & Analytics', icon: PieChart, roles: ['OWNER', 'MANAGER'], group: 'OWNER_PORTAL' },
+    { id: 'staff', label: 'Staff & Permissions', icon: Users, roles: ['OWNER', 'MANAGER'], group: 'OWNER_PORTAL' },
     { id: 'seat-monitoring', label: 'Live Seat Monitoring', icon: Sliders, roles: ['OWNER', 'MANAGER', 'FLOOR', 'CASHIER'], group: 'OWNER_PORTAL' },
     { id: 'finance', label: 'Finance & Settlements', icon: Receipt, roles: ['OWNER', 'MANAGER'], group: 'OWNER_PORTAL' },
-    { id: 'staff-management', label: 'Staff Management', icon: Users, roles: ['OWNER', 'MANAGER'], group: 'OWNER_PORTAL' },
     { id: 'qr-scanner', label: 'Ticket Verification', icon: QrCode, roles: ['OWNER', 'MANAGER', 'FLOOR', 'CHECKER'], group: 'OWNER_PORTAL' },
-    { id: 'reports', label: 'Reports & Analytics', icon: PieChart, roles: ['OWNER', 'MANAGER'], group: 'OWNER_PORTAL' },
     { id: 'maintenance', label: 'Maintenance & Incidents', icon: Wrench, roles: ['OWNER', 'MANAGER', 'FLOOR'], group: 'OWNER_PORTAL' },
     { id: 'notifications', label: 'Notifications', icon: Bell, roles: ['OWNER', 'MANAGER', 'FLOOR'], group: 'OWNER_PORTAL' },
     { id: 'settings', label: 'Theatre Settings', icon: Settings, roles: ['OWNER'], group: 'OWNER_PORTAL' },
@@ -671,6 +692,7 @@ const renderTabContent = () => {
     case 'shows':
       return (
         <ShowsSubpage
+          theatreId={selectedTheatre.id}
           theatreName={selectedTheatre.name}
           schedules={schedules}
           movies={movies}
@@ -679,7 +701,9 @@ const renderTabContent = () => {
         />
       );
     case 'bookings':
-      return <BookingsSubpage theatreName={selectedTheatre.name} bookings={formattedBookings} />;
+      return <BookingsSubpage theatreId={selectedTheatre.id} theatreName={selectedTheatre.name} bookings={formattedBookings} />;
+    case 'pricing':
+      return <PricingSubpage theatreId={selectedTheatre.id} onNavigateTab={(tab) => setActiveTab(tab)} />;
     case 'reports':
       return <ReportsSubpage theatre={selectedTheatre} bookings={formattedBookings} />;
     case 'seat-monitoring':
@@ -693,13 +717,10 @@ const renderTabContent = () => {
     case 'food':
       return <FoodSubpage theatreId={selectedTheatre.id} />;
     case 'coupons':
-      return <OffersPromotionsTab />;
     case 'promotions':
       return <OffersPromotionsTab />;
-    case 'staff-management':
-      return <StaffSubpage theatreId={selectedTheatre.id} mode="management" />;
     case 'staff':
-      return <StaffSubpage theatreId={selectedTheatre.id} />;
+    case 'staff-management':
       return <StaffSubpage theatreId={selectedTheatre.id} mode="management" />;
     case 'qr-scanner':
       return (
@@ -711,11 +732,6 @@ const renderTabContent = () => {
       );
     case 'support':
       return <PartnerSupportCentre />;
-    case 'reports':
-      return <ReportsSubpage theatre={selectedTheatre} bookings={formattedBookings} />;
-    case 'maintenance':
-    case 'incidents':
-      return <MaintenanceIncidentCentre theatreId={selectedTheatre.id} theatreName={selectedTheatre.name} />;
     case 'notifications':
       return <NotificationsSubpage />;
     case 'settings':
@@ -776,7 +792,7 @@ const renderTabContent = () => {
   return (
     <div
       id="theatre-manager-portal"
-      className="fixed inset-0 z-50 bg-[#0A0A0B] flex overflow-hidden text-left font-sans text-zinc-100"
+      className="fixed inset-0 z-50 bg-[#0A0A0B] flex overflow-hidden text-left font-sans text-zinc-100 pt-safe"
     >
       {/* =========================================================================
           1. OFFICIAL DOCKED DESKTOP SIDEBAR (Section A)
@@ -846,11 +862,11 @@ const renderTabContent = () => {
             </div>
           </div>
 
-          {/* Group 1: THEATRE OWNER PORTAL */}
+          {/* Group 1: THEATRE OPERATIONS */}
           {ownerPortalNav.length > 0 && (
             <div className="px-3 pt-4 pb-2">
               <div className="px-3 pb-2 text-[9px] uppercase font-bold tracking-widest text-zinc-500 font-mono">
-                Theatre Owner Portal
+                Theatre Operations
               </div>
               <nav className="space-y-0.5">
                 {ownerPortalNav.map(item => {
@@ -981,36 +997,43 @@ const renderTabContent = () => {
       {/* =========================================================================
           2. MAIN CONTAINER PANEL & TOP NAVIGATION BAR
           ========================================================================= */}
-      <main className="flex-1 flex flex-col overflow-hidden">
+      <main className="flex-1 flex flex-col overflow-hidden min-w-0">
+        {!isOnline && (
+          <div className="bg-rose-950/90 border-b border-rose-500/40 text-rose-200 px-3 py-1.5 text-[11px] font-semibold flex items-center justify-center gap-2 shrink-0">
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+            <span>Offline — reconnect to sync live seat inventory and bookings</span>
+          </div>
+        )}
         {/* System Status Header Bar */}
-        <header className="bg-[#121215] border-b border-white/5 h-16 px-4 md:px-6 flex justify-between items-center shrink-0">
-          <div className="flex items-center gap-3">
+        <header className="bg-[#121215] border-b border-white/5 min-h-[3.75rem] px-3 sm:px-4 md:px-6 flex justify-between items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
             {/* Mobile Drawer Hamburger Button */}
             <button
               type="button"
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-              className="flex md:hidden items-center justify-center p-2 rounded-xl bg-white/5 text-zinc-300 hover:text-white cursor-pointer border-0"
+              className="flex md:hidden items-center justify-center p-2.5 rounded-xl bg-white/5 text-zinc-300 hover:text-white cursor-pointer border-0 shrink-0"
               title="Open Navigation"
+              aria-label="Open Navigation"
             >
               <Menu className="w-5 h-5 text-gold" />
             </button>
 
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-2.5 py-0.5 rounded-full font-bold font-mono">
+            <div className="flex items-center gap-2 min-w-0 overflow-hidden">
+              <span className="text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded-full font-bold font-mono truncate max-w-[76px] sm:max-w-[140px] md:max-w-none">
                 {userRole}
               </span>
-              <span className="text-xs text-zinc-400 font-medium hidden sm:inline">
+              <span className="text-xs text-zinc-400 font-medium hidden lg:inline truncate">
                 / {allNavigationItems.find(n => n.id === activeTab)?.label || activeTab}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {/* Mobile Tab Selector (Filtered to Visible Roles Only) */}
             <select
               value={activeTab}
               onChange={e => setActiveTab(e.target.value)}
-              className="md:hidden bg-white/5 border border-white/10 px-2.5 py-1.5 rounded-xl text-zinc-100 text-xs cursor-pointer focus:outline-none"
+              className="md:hidden bg-white/5 border border-white/10 px-2 py-1.5 rounded-xl text-zinc-100 text-[11px] max-w-[110px] sm:max-w-[160px] truncate cursor-pointer focus:outline-none"
             >
               {visibleNavItems.map(n => (
                 <option key={n.id} value={n.id} className="bg-[#0A0A0B] text-zinc-100">
@@ -1019,14 +1042,14 @@ const renderTabContent = () => {
               ))}
             </select>
 
-            {/* Managed Venue Selector */}
+            {/* Managed Venue Selector (Desktop/Tablet - mobile switches inside Drawer) */}
             <select
               value={selectedTheatreId}
               onChange={e => {
                 setSelectedTheatreId(e.target.value);
                 setActiveLocationId(e.target.value);
               }}
-              className="hidden sm:inline-block bg-white/5 border border-white/10 hover:border-gold/30 px-3 py-1.5 rounded-xl text-zinc-200 text-xs cursor-pointer focus:outline-none font-medium"
+              className="hidden md:inline-block bg-white/5 border border-white/10 hover:border-gold/30 px-3 py-1.5 rounded-xl text-zinc-200 text-xs cursor-pointer focus:outline-none font-medium"
             >
               {partnerTheatres.map(th => (
                 <option key={th.id} value={th.id} className="bg-[#121215] text-zinc-100">
@@ -1057,7 +1080,7 @@ const renderTabContent = () => {
                 ) : (
                   <Moon className="w-3.5 h-3.5 text-gold" />
                 )}
-                <span className="hidden sm:inline capitalize">{themeMode}</span>
+                <span className="hidden md:inline capitalize">{themeMode}</span>
                 <ChevronDown className="w-3 h-3 text-zinc-400" />
               </button>
 
@@ -1098,27 +1121,55 @@ const renderTabContent = () => {
 
         {/* Mobile Slide-Out Drawer Menu */}
         {isMobileMenuOpen && (
-          <div className="fixed inset-0 z-50 md:hidden bg-black/80 backdrop-blur-sm flex">
-            <div className="w-72 bg-[#121215] border-r border-white/10 h-full flex flex-col justify-between p-4 overflow-y-auto">
+          <div
+            className="fixed inset-0 z-50 md:hidden bg-black/80 backdrop-blur-sm flex"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setIsMobileMenuOpen(false);
+            }}
+          >
+            <div className="w-[min(86vw,18.5rem)] bg-[#121215] border-r border-white/10 h-full flex flex-col justify-between p-4 pt-safe pb-safe overflow-y-auto shadow-2xl">
               <div className="space-y-4">
-                <div className="flex items-center justify-between border-b border-white/5 pb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-gold" />
-                    <span className="text-xs font-bold text-gold uppercase tracking-wider">{userRole}</span>
+                <div className="flex items-center justify-between border-b border-white/5 pb-3 pt-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-2.5 h-2.5 rounded-full bg-gold shrink-0" />
+                    <span className="text-xs font-bold text-gold uppercase tracking-wider truncate">{userRole}</span>
                   </div>
                   <button
+                    type="button"
                     onClick={() => setIsMobileMenuOpen(false)}
-                    className="p-1 rounded-lg text-zinc-400 hover:text-white"
+                    className="p-2 rounded-lg bg-white/5 text-zinc-300 hover:text-white cursor-pointer"
+                    aria-label="Close Menu"
                   >
                     <X className="w-4 h-4" />
                   </button>
+                </div>
+
+                {/* Mobile Venue Switcher */}
+                <div className="space-y-1.5 bg-white/[0.03] border border-white/5 rounded-xl p-2.5">
+                  <span className="text-[10px] font-bold uppercase text-zinc-400 tracking-wider block">
+                    Active Theatre
+                  </span>
+                  <select
+                    value={selectedTheatreId}
+                    onChange={(e) => {
+                      setSelectedTheatreId(e.target.value);
+                      setActiveLocationId(e.target.value);
+                    }}
+                    className="w-full bg-[#0A0A0B] border border-white/10 rounded-lg px-2.5 py-2 text-xs text-white font-semibold"
+                  >
+                    {partnerTheatres.map(th => (
+                      <option key={th.id} value={th.id} className="bg-[#121215] text-zinc-100">
+                        {th.name} ({th.city})
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 {/* Group 1: Owner Portal */}
                 {ownerPortalNav.length > 0 && (
                   <div>
                     <div className="text-[10px] uppercase font-bold text-zinc-500 font-mono mb-2">
-                      Theatre Owner Portal
+                      Theatre Operations
                     </div>
                     <div className="space-y-1">
                       {ownerPortalNav.map(item => {
@@ -1173,12 +1224,42 @@ const renderTabContent = () => {
                     </div>
                   </div>
                 )}
+
+                {/* Group 3: Auxiliary Services */}
+                {auxiliaryNav.length > 0 && (
+                  <div className="border-t border-white/5 pt-3">
+                    <div className="text-[10px] uppercase font-bold text-zinc-400 font-mono mb-2">
+                      Services &amp; Modules
+                    </div>
+                    <div className="space-y-1">
+                      {auxiliaryNav.map(item => {
+                        const active = activeTab === item.id;
+                        const IconComp = item.icon;
+                        return (
+                          <button
+                            key={item.id}
+                            onClick={() => {
+                              setActiveTab(item.id);
+                              setIsMobileMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-left ${
+                              active ? 'bg-gold/20 text-gold' : 'text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            <IconComp className="w-4 h-4 shrink-0" />
+                            <span className="truncate">{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="border-t border-white/5 pt-3">
                 <button
                   onClick={handleClose}
-                  className="w-full py-2 bg-red-500/10 text-red-400 text-xs font-bold rounded-xl flex items-center justify-center gap-1.5"
+                  className="w-full py-2.5 bg-red-500/10 text-red-400 text-xs font-bold rounded-xl flex items-center justify-center gap-1.5"
                 >
                   <LogOut className="w-4 h-4" />
                   <span>Logout</span>
@@ -1189,11 +1270,55 @@ const renderTabContent = () => {
         )}
 
         {/* Workspace Content Layout */}
-        <div className={`flex-1 ${activeTab === 'seat-layout' ? 'overflow-hidden p-0' : 'overflow-y-auto p-4 md:p-8 no-scrollbar'} bg-[#0A0A0B]`}>
+        <div className={`flex-1 min-h-0 ${activeTab === 'seat-layout' ? 'overflow-hidden p-0 pb-16 md:pb-0' : 'overflow-y-auto p-3 sm:p-4 md:p-8 pb-24 md:pb-8 no-scrollbar'} bg-[#0A0A0B]`}>
           <div className={activeTab === 'seat-layout' ? 'h-full w-full' : 'max-w-6xl mx-auto'}>
             {renderTabContent()}
           </div>
         </div>
+
+        {/* Mobile Quick Bottom Navigation Bar (Android & iOS) */}
+        <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#121215]/95 backdrop-blur-md border-t border-white/10 pb-safe hide-on-keyboard">
+          <div className="grid grid-cols-5 h-15 px-1 items-center">
+            {[
+              ...(visibleNavItems.some(n => n.id === 'dashboard')
+                ? [{ id: 'dashboard', label: 'Home', icon: LayoutDashboard }]
+                : [{ id: visibleNavItems[0]?.id || 'dashboard', label: 'Home', icon: LayoutDashboard }]),
+              ...(visibleNavItems.some(n => n.id === 'pos-counter')
+                ? [{ id: 'pos-counter', label: 'POS', icon: Ticket }]
+                : [{ id: 'qr-scanner', label: 'Verify', icon: QrCode }]),
+              ...(visibleNavItems.some(n => n.id === 'seat-layout')
+                ? [{ id: 'seat-layout', label: 'Seats', icon: Sliders }]
+                : [{ id: 'seat-monitoring', label: 'Seats', icon: Sliders }]),
+              ...(visibleNavItems.some(n => n.id === 'bookings')
+                ? [{ id: 'bookings', label: 'Bookings', icon: Receipt }]
+                : [{ id: 'shows', label: 'Shows', icon: CalendarRange }])
+            ].map((item) => {
+              const IconComp = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`flex flex-col items-center justify-center py-1.5 rounded-lg text-[10px] font-bold transition-colors cursor-pointer ${
+                    isActive ? 'text-gold' : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <IconComp className={`w-4 h-4 mb-0.5 ${isActive ? 'text-gold' : 'text-zinc-400'}`} />
+                  <span className="truncate max-w-[60px]">{item.label}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setIsMobileMenuOpen(true)}
+              className="flex flex-col items-center justify-center py-1.5 rounded-lg text-[10px] font-bold text-zinc-400 hover:text-gold cursor-pointer"
+            >
+              <Menu className="w-4 h-4 mb-0.5" />
+              <span>More</span>
+            </button>
+          </div>
+        </nav>
       </main>
     </div>
   );
